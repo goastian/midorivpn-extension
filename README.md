@@ -17,6 +17,10 @@
 A modern and lightweight VPN extension built with **Vue**, **Pinia**, and **Webpack**, compatible with **Chrome** and **Firefox**.
 It provides traffic redirection through configurable HTTP/S proxy servers and allows easy configuration switching based on the environment (`development`, `production`) and the browser.
 
+The popup and welcome page share Astian's visual identity through `public/brand/theme.css`: mint surfaces, dark green controls, and locally bundled Selawik fonts. The font license is included in `public/brand/fonts/Selawik-OFL.txt`. The popup uses a 360 × 560 layout, adapts to touch screens, and respects `prefers-reduced-motion`. The location selector supports arrow keys, Home, End, Enter, and Escape.
+
+After building, run `npm run test:popup` on Linux with Firefox and Xvfb installed. This opens the actual toolbar popup in an isolated temporary profile and checks its size with and without a session. To check Midori, run `npm run test:popup -- --binary /usr/bin/midori`. The test substitutes only the background in a temporary copy, uses local fixture data, and leaves the installed extension and browser profiles untouched. ImageMagick's `import`, when installed, saves screenshots under `/tmp/midorivpn-popup-regression`.
+
 
 ## 🚀 Key Features
 

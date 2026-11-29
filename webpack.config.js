@@ -121,7 +121,7 @@ const config = {
         test: /\.css$/,
         use: [
           MiniCssExtractPlugin.loader,
-          { loader: 'css-loader' },
+          { loader: 'css-loader', options: { url: { filter: (url) => !url.startsWith('/brand/') } } },
         ]
       },
       {
@@ -190,6 +190,10 @@ const config = {
         {
           from: path.join(__dirname, 'compressed-assets'),
           to: path.join(__dirname, 'dist', 'icons')
+        },
+        {
+          from: path.join(__dirname, 'public', 'brand'),
+          to: path.join(__dirname, 'dist', 'brand')
         }
       ]
     }),

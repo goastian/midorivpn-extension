@@ -10,6 +10,7 @@
     "build:chrome": "BROWSER=chrome node compress-pngs.js && BROWSER=chrome node ./config/webpack.prod.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:popup": "python3 scripts/test-popup.py",
     "test:watch": "vitest",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix"

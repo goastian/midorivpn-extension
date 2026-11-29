@@ -1,233 +1,118 @@
 <template>
-    <div class="home-container column justify-between">
-        <div class="glow-backdrop"></div>
-        <div class="hero column items-center">
-            <div class="brand-badge row items-center ga-xs">
-                <img src="/icons/logo.png" class="brand-logo" alt="Midori" />
-            </div>
-            <div class="shield-wrapper">
-                <img src="/icons/icon128.png" class="shield-logo" width="88" height="88" alt="Midori VPN" />
-            </div>
-            <h2 class="title">Secure &amp; Private Browsing</h2>
-            <p class="description">One-click encrypted connection powered by Astian Network.</p>
-            
-            <div class="features-row row ga-xs">
-                <div class="feature-chip row items-center ga-xs">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                    </svg>
-                    <span>Zero-Log</span>
+    <div class="home-container column">
+        <Brand />
+        <main class="home-main column">
+            <div class="hero column items-center">
+                <span class="eyebrow">MidoriVPN for your browser</span>
+                <div class="connection-art" aria-hidden="true">
+                    <div class="orbit orbit-outer"></div>
+                    <div class="orbit orbit-inner"></div>
+                    <span class="orbit-node node-one"></span>
+                    <span class="orbit-node node-two"></span>
+                    <div class="brand-mark"><img src="/icons/icon128.png" width="62" height="62" alt="" /></div>
                 </div>
-                <div class="feature-chip row items-center ga-xs">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                    </svg>
-                    <span>High Speed</span>
-                </div>
-                <div class="feature-chip row items-center ga-xs">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                    </svg>
-                    <span>Encrypted</span>
+                <h1>Your connection,<br /><strong>your way.</strong></h1>
+                <p class="description">A little more privacy for your everyday browsing. One click to connect.</p>
+                <div class="features-row row items-center">
+                    <span class="row items-center ga-xs">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c5 5 5 13 0 18-5-5-5-13 0-18Z" /></svg>
+                        Browser VPN
+                    </span>
+                    <span class="feature-divider" aria-hidden="true"></span>
+                    <span class="row items-center ga-xs">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16" /></svg>
+                        Open source
+                    </span>
                 </div>
             </div>
-        </div>
-
-        <div class="footer column items-center ga-sm">
-            <button class="primary-btn row items-center justify-center ga-sm" :disabled="loading" @click="login">
-                <svg v-if="loading" class="spinner" width="16" height="16" viewBox="0 0 24 24" fill="none">
-                    <circle cx="12" cy="12" r="10" stroke="rgba(255,255,255,0.3)" stroke-width="3" />
-                    <path d="M12 2a10 10 0 0 1 10 10" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" />
-                </svg>
-                <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-                    <polyline points="10 17 15 12 10 7" />
-                    <line x1="15" y1="12" x2="3" y2="12" />
-                </svg>
-                <span v-if="!loading">Sign in to Midori VPN</span>
-                <span v-else>Connecting to Authentik…</span>
-            </button>
-            <div class="powered-by row items-center ga-xs">
-                <span>Protected by</span>
-                <strong>Astian, Inc.</strong>
+            <div class="home-actions column">
+                <p v-if="loginError" class="login-error" role="alert">{{ loginError }}</p>
+                <button class="primary-btn row items-center justify-center ga-sm" :disabled="loading" :aria-busy="loading" @click="login">
+                    <span>{{ loading ? 'Opening sign in…' : 'Continue with Astian' }}</span>
+                    <svg v-if="loading" class="spinner" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".3" stroke-width="2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+                    <svg v-else class="button-arrow" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
+                </button>
+                <p class="signin-note">Sign in with your Astian account to get started.</p>
             </div>
-        </div>
+        </main>
+        <footer class="home-footer row items-center justify-center ga-sm">
+            <span>Made by Astian</span><span aria-hidden="true">·</span>
+            <a href="https://vpn.astian.org/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+        </footer>
     </div>
 </template>
 
 <script>
 import Auth from '../utils/authentification.ts';
 import log from '../utils/logger.js';
+import Brand from '../components/Brand.vue';
 
 export default {
-    inject: ['app_name'],
-
+    components: { Brand },
     data() {
-        return { loading: false };
+        return { loading: false, loginError: '' };
     },
-
     methods: {
         async login() {
             if (this.loading) return;
+            this.loginError = '';
             this.loading = true;
             try {
-                const auth = new Auth();
-                await auth.signIn();
+                await new Auth().signIn();
             } catch (error) {
                 log.error('home', 'signIn failed:', error);
+                this.loginError = 'Could not open sign in. Please try again.';
+            } finally {
                 this.loading = false;
             }
         },
-    }
-}
+    },
+};
 </script>
 
 <style scoped>
-.home-container {
-    width: 330px;
-    height: 460px;
-    background: #FFFFFF;
-    padding: 1.25rem 1rem 1rem;
-    position: relative;
-    overflow: hidden;
+.home-container { height: 100%; background: var(--paper); }
+.home-main {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 22px 24px 16px;
+    background: linear-gradient(180deg, var(--mint), #f7fcf9 76%, var(--paper));
+    justify-content: space-between;
+    gap: 16px;
 }
-
-.glow-backdrop {
-    position: absolute;
-    top: -40px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 240px;
-    height: 180px;
-    background: radial-gradient(circle, rgba(14, 165, 233, 0.12) 0%, rgba(14, 165, 233, 0) 70%);
-    pointer-events: none;
+.hero { animation: rise-in 500ms var(--ease-out) both; }
+.connection-art { position: relative; width: 164px; height: 142px; margin: 6px 0; display: grid; place-items: center; }
+.orbit { position: absolute; border: 1px solid rgb(0 133 88 / 12%); border-radius: 50%; }
+.orbit-outer { width: 140px; height: 140px; }
+.orbit-inner { width: 110px; height: 110px; border-style: dashed; animation: orbit-turn 60s linear infinite; }
+.brand-mark {
+    width: 84px; height: 84px; display: grid; place-items: center;
+    border-radius: 26px; background: var(--paper);
+    box-shadow: 0 8px 24px rgb(6 43 32 / 8%), inset 0 0 0 1px rgb(255 255 255 / 70%);
+    animation: mark-arrive 750ms var(--ease-out) both;
 }
-
-.hero {
-    gap: .75rem;
-    padding-top: .25rem;
-    z-index: 1;
-}
-
-.brand-badge {
-    padding: .2rem .5rem;
-}
-
-.brand-logo {
-    height: 22px;
-    width: auto;
-    object-fit: contain;
-}
-
-.shield-wrapper {
-    margin-top: .25rem;
-    filter: drop-shadow(0 10px 18px rgba(14, 165, 233, 0.22));
-    transition: transform .3s ease;
-}
-
-.shield-wrapper:hover {
-    transform: scale(1.04);
-}
-
-.title {
-    font-size: 1.15rem;
-    font-weight: 700;
-    color: #0F172A;
-    margin: 0;
-    text-align: center;
-    letter-spacing: -0.01em;
-}
-
-.description {
-    text-align: center;
-    font-size: .82rem;
-    color: #64748B;
-    margin: 0;
-    max-width: 26ch;
-    line-height: 1.4;
-}
-
-.features-row {
-    margin-top: .35rem;
-    justify-content: center;
-    flex-wrap: wrap;
-}
-
-.feature-chip {
-    background: #F1F5F9;
-    color: #475569;
-    border: 1px solid #E2E8F0;
-    border-radius: 999px;
-    padding: .25rem .55rem;
-    font-size: .68rem;
-    font-weight: 600;
-}
-
-.feature-chip svg {
-    color: #0EA5E9;
-}
-
-.footer {
-    z-index: 1;
-    width: 100%;
-}
-
-.primary-btn {
-    width: 100%;
-    height: 44px;
-    background: linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%);
-    color: white;
-    border: none;
-    border-radius: .6rem;
-    font-size: .9rem;
-    font-weight: 600;
-    cursor: pointer;
-    box-shadow: 0 4px 12px rgba(14, 165, 233, 0.35);
-    transition: all .2s ease;
-}
-
-.primary-btn:hover:not(:disabled) {
-    background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);
-    box-shadow: 0 6px 16px rgba(14, 165, 233, 0.45);
-    transform: translateY(-1px);
-}
-
-.primary-btn:active:not(:disabled) {
-    transform: translateY(0);
-    box-shadow: 0 2px 8px rgba(14, 165, 233, 0.3);
-}
-
-.primary-btn:disabled {
-    opacity: .75;
-    cursor: progress;
-}
-
-.spinner {
-    animation: spin .75s linear infinite;
-    flex-shrink: 0;
-}
-
-@keyframes spin {
-    to { transform: rotate(360deg); }
-}
-
-.powered-by {
-    color: #94A3B8;
-    font-size: .68rem;
-}
-
-.powered-by strong {
-    color: #64748B;
-    font-weight: 600;
-}
-
-@media screen and (min-width: 360px) and (pointer: coarse) {
-    .home-container {
-        width: 100%;
-        min-width: 0;
-        height: 100vh;
-        height: 100dvh;
-    }
+.orbit-node { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #81c9aa; box-shadow: 0 0 0 5px rgb(129 201 170 / 12%); }
+.node-one { top: 15px; right: 31px; }
+.node-two { bottom: 18px; left: 27px; width: 6px; height: 6px; background: var(--accent); }
+h1 { font-size: 34px; font-weight: 300; line-height: 1.1; letter-spacing: -.035em; text-align: center; }
+h1 strong { font-weight: 600; }
+.description { max-width: 270px; margin-top: 12px; color: var(--muted); font-size: 13px; line-height: 1.55; text-align: center; }
+.features-row { gap: 12px; margin-top: 17px; font-size: 11px; color: var(--link); }
+.feature-divider { width: 1px; height: 12px; background: #c8ddd1; }
+.home-actions { gap: 9px; animation: rise-in 500ms 80ms var(--ease-out) both; }
+.primary-btn { width: 100%; }
+.primary-btn:hover .button-arrow { transform: translateX(3px); }
+.button-arrow { transition: transform var(--duration-medium) var(--ease-out); }
+.signin-note { font-size: 11px; text-align: center; color: var(--muted); }
+.login-error { color: var(--danger); font-size: 12px; text-align: center; }
+.home-footer { min-height: 38px; padding: 8px 20px; font-size: 11px; color: var(--muted); }
+a { color: var(--link); text-underline-offset: 3px; }
+a:hover { color: var(--accent); }
+@keyframes orbit-turn { to { transform: rotate(360deg); } }
+@keyframes mark-arrive { from { opacity: 0; transform: translateY(7px) rotate(-6deg); } to { opacity: 1; transform: translateY(0) rotate(0); } }
+@media screen and (pointer: coarse) {
+    .home-main { justify-content: center; gap: 32px; padding-block: 24px; }
+    .home-actions { width: 100%; max-width: 360px; align-self: center; }
 }
 </style>

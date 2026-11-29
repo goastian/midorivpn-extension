@@ -1,7 +1,16 @@
 <template>
     <div class="containerApp">
-        <Home v-if="!isLoggedIn" />
-        <Main v-else />
+        <Transition name="screen" mode="out-in">
+            <div v-if="initialising" key="loading" class="startup column">
+                <Brand />
+                <div class="startup-content column items-center justify-center" role="status">
+                    <span class="startup-mark" aria-hidden="true"></span>
+                    <p>Getting your connection ready…</p>
+                </div>
+            </div>
+            <Home v-else-if="!isLoggedIn" key="home" />
+            <Main v-else key="main" />
+        </Transition>
         <Notification
             @close="removeNotification"
         />
@@ -13,6 +22,7 @@ import useNotificationStore from "./stores/useNotificationStore.js";
 import useVpnStore from './stores/useVpnStore';
 import Token from './utils/token.ts';
 import Home from './pages/Home.vue';
+import Brand from './components/Brand.vue';
 import Main from './pages/Main.vue';
 import Notification from './components/Notification.vue';
 import log from './utils/logger.js';
@@ -20,19 +30,15 @@ export default {
 
   components: {
     Home,
+    Brand,
     Main,
     Notification,
   },
 
-  provide() {
-    return {
-      app_name: process.env.APP_NAME,
-    }
-  },
   data() {
     return {
       isLoggedIn: false,
-      initError: false,
+      initialising: true,
       vpn: useVpnStore(),
       notifications: useNotificationStore(),
     }
@@ -74,6 +80,8 @@ export default {
       } catch (err) {
         log.error('app', 'auth check error:', err);
         this.isLoggedIn = false;
+      } finally {
+        this.initialising = false;
       }
     },
 
@@ -86,19 +94,9 @@ export default {
 </script>
 
 <style scoped>
-.containerApp {
-  position: relative;
-  width: 330px;
-  height: 460px;
-  overflow: hidden;
-}
-
-@media screen and (min-width: 360px) and (pointer: coarse) {
-  .containerApp {
-    width: 100%;
-    min-width: 0;
-    height: 100vh;
-    height: 100dvh;
-  }
-}
+.containerApp { position: relative; width: 100%; height: 100%; overflow: hidden; isolation: isolate; }
+.startup { height: 100%; }
+.startup-content { flex: 1; gap: 20px; color: var(--muted); background: var(--mint-soft); font-size: 13px; }
+.startup-mark { width: 72px; height: 72px; border-radius: 22px; background: var(--mint); animation: startup-breathe 1.5s ease-in-out infinite; }
+@keyframes startup-breathe { 50% { opacity: .4; transform: scale(.95); } }
 </style>

@@ -1,17 +1,14 @@
 # Changelog
 
-## [Unreleased]
-
-### Dependencies & Tooling
-- Update Vue to 3.5.46, Webpack to 5.113.0, ESLint to 10.16.0, Vitest to 4.1.12, and compatible build dependencies; refresh transitive packages.
-- Upgrade webpack-dev-server to 6.1.0 and replace its removed SockJS transport with native WebSockets.
-- Remove unused Inter fonts, Vue Test Utils, jsdom, style-loader, webpack-cli, and the disabled bundle analyzer; run the existing utility tests in Node.
-- Require Node 22.15+, 24.x, or 26+, align Node typings with CI, and add an `.nvmrc` for Node 22.
-- Add lint to CI and weekly Dependabot updates for npm packages.
-
 ## [2.0.0] — 2026-08-23
 
 ### Features & Enhancements
+- **Dependencies**:
+  - Update Vue to 3.5.46, Webpack to 5.113.0, ESLint to 10.16.0, Vitest to 4.1.12, and compatible build dependencies; refresh transitive packages.
+  - Upgrade webpack-dev-server to 6.1.0 and replace its removed SockJS transport with native WebSockets.
+  - Remove unused Inter fonts, Vue Test Utils, jsdom, style-loader, webpack-cli, and the disabled bundle analyzer; run the existing utility tests in Node.
+  - Require Node 22.15+, 24.x, or 26+, align Node typings with CI, and add an `.nvmrc` for Node 22.
+  - Add lint to CI and weekly Dependabot updates for npm packages.
 - **Complete UI/UX Refresh**:
   - Modern, sleek interface with an interactive power switch featuring animated pulse states (Connected, Connecting, Disconnected).
   - Enhanced server picker with national flags, real-time latency ping indicators, and instant search capability.

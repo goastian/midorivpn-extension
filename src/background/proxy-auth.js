@@ -1,4 +1,5 @@
 import { normalizeConnectionSnapshot } from '../utils/connection-state';
+import { browserProxyProtocol } from '../utils/proxy-routing';
 
 export function createProxyAuthHandler({ readSnapshot, getToken, refreshToken, onFailure, timeoutMs = 8000 }) {
     const requests = new Map();
@@ -12,6 +13,7 @@ export function createProxyAuthHandler({ readSnapshot, getToken, refreshToken, o
 
     const handler = (details) => {
         if (!details.isProxy) return Promise.resolve({});
+        if (details.url && !browserProxyProtocol(details.url)) return Promise.resolve({ cancel: true });
         let timer;
         let timedOut = false;
         const failure = (reason) => {

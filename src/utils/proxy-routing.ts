@@ -17,6 +17,19 @@ export interface BypassConfig {
     authentikIssuer?: string;
 }
 
+export function browserProxyProtocol(rawUrl: string): 'http' | 'https' | 'ws' | 'wss' | null {
+    try {
+        const protocol = new URL(rawUrl).protocol;
+        if (protocol === 'http:') return 'http';
+        if (protocol === 'https:') return 'https';
+        if (protocol === 'ws:') return 'ws';
+        if (protocol === 'wss:') return 'wss';
+    } catch {
+        return null;
+    }
+    return null;
+}
+
 export function resolveProxyServer(activeServer: ActiveServer | null | undefined): ProxyServer | null {
     if (!activeServer) return null;
     if (activeServer.supports_proxy === false) return null;

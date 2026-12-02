@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createServer as httpServer } from 'node:http';
+import { createServer as httpServer, request as httpRequest } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import { connect, createServer as netServer } from 'node:net';
 import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { tmpdir, networkInterfaces } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { WebSocketServer } from 'ws';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const run = promisify(execFile);
@@ -143,6 +144,7 @@ async function startBrowser(kind, extension, work, log) {
         'browser.startup.homepage_override.mstone': 'ignore', 'browser.startup.homepage': 'about:blank',
         'browser.newtabpage.enabled': false, 'datareporting.policy.dataSubmissionEnabled': false,
         'toolkit.telemetry.reportingpolicy.firstRun': false, 'network.proxy.no_proxies_on': '',
+        'network.proxy.allow_hijacking_localhost': true, 'dom.security.https_only_mode': false, 'dom.security.https_first': false,
     };
     await writeFile(path.join(profile, 'user.js'), Object.entries(prefs).map(([key, value]) => `user_pref(${JSON.stringify(key)}, ${JSON.stringify(value)});`).join('\n'));
     const process = spawn(kind === 'midori' ? 'midori' : 'firefox', ['--headless', '--no-remote', '--profile', profile, '--marionette', '--remote-allow-system-access', 'about:blank'], {
@@ -172,38 +174,107 @@ async function test(kind) {
     const sockets = new Set();
     const tunneledPorts = new Set();
     const hits = new Map();
+    const requests = [];
     let rejectCredentials = false;
     let proxyOffline = false;
+    let forwardEnabled = true;
+    let httpTargetPort;
     let challenges = 0;
     let authenticated = 0;
     let running;
-    const targetHost = Object.values(networkInterfaces()).flat().find((address) => address?.family === 'IPv4' && !address.internal)?.address;
+    const targetHost = globalThis.process.env.PROXY_TEST_TARGET_HOST || Object.values(networkInterfaces()).flat().find((address) => address?.family === 'IPv4' && !address.internal)?.address;
     assert.ok(targetHost, 'A local IPv4 interface is required for the destination fixture');
     const log = openSync(path.join(work, 'browser.log'), 'w');
     const control = httpServer((_req, res) => { res.writeHead(404); res.end(); });
-    const proxy = httpServer((_req, res) => { res.writeHead(405); res.end(); });
+    const authorized = (req) => !rejectCredentials && req.headers['proxy-authorization'] === `Basic ${Buffer.from('midorivpn:fixture-token').toString('base64')}`;
+    const proxy = httpServer((req, res) => {
+        requests.push(`${req.method} ${req.url}`);
+        if (proxyOffline) { req.socket.destroy(); return; }
+        if (!forwardEnabled) { res.writeHead(405, { Allow: 'CONNECT' }); res.end(); return; }
+        if (!authorized(req)) {
+            challenges++;
+            res.writeHead(407, { 'Proxy-Authenticate': 'Basic realm="midori-fixture"' }); res.end(); return;
+        }
+        const destination = new URL(req.url);
+        if (destination.protocol !== 'http:' || destination.hostname !== targetHost || Number(destination.port) !== httpTargetPort) {
+            res.writeHead(400); res.end(); return;
+        }
+        authenticated++;
+        const headers = { ...req.headers, connection: 'close' };
+        delete headers['proxy-authorization']; delete headers['proxy-connection'];
+        const upstream = httpRequest({ host: targetHost, port: httpTargetPort, method: req.method,
+            path: destination.pathname + destination.search, headers }, (response) => {
+            res.writeHead(response.statusCode, response.headers); response.pipe(res);
+        });
+        upstream.on('socket', (socket) => socket.once('connect', () => tunneledPorts.add(socket.localPort)));
+        upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+        req.pipe(upstream);
+    });
     const target = httpsServer();
+    const plainTarget = httpServer();
+    const websocketServers = [new WebSocketServer({ server: target }), new WebSocketServer({ server: plainTarget })];
+    proxy.on('upgrade', (req, socket, head) => {
+        requests.push(`UPGRADE ${req.url}`);
+        if (proxyOffline) { socket.destroy(); return; }
+        if (!forwardEnabled) { socket.end('HTTP/1.1 405 Method Not Allowed\r\nAllow: CONNECT\r\nContent-Length: 0\r\n\r\n'); return; }
+        if (!authorized(req)) {
+            challenges++;
+            socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="midori-fixture"\r\nContent-Length: 0\r\n\r\n');
+            return;
+        }
+        const destination = new URL(req.url);
+        if (destination.protocol !== 'http:' || destination.hostname !== targetHost || Number(destination.port) !== httpTargetPort) { socket.destroy(); return; }
+        authenticated++;
+        const headers = { ...req.headers };
+        delete headers['proxy-authorization']; delete headers['proxy-connection'];
+        const upstream = httpRequest({ host: targetHost, port: httpTargetPort, method: req.method,
+            path: destination.pathname + destination.search, headers });
+        upstream.on('socket', (connection) => connection.once('connect', () => tunneledPorts.add(connection.localPort)));
+        upstream.on('upgrade', (response, origin, first) => {
+            sockets.add(origin); sockets.add(socket);
+            const lines = Object.entries(response.headers).map(([key, value]) => `${key}: ${value}`).join('\r\n');
+            socket.write(`HTTP/1.1 101 Switching Protocols\r\n${lines}\r\n\r\n`);
+            if (first.length) socket.write(first);
+            if (head.length) origin.write(head);
+            origin.pipe(socket); socket.pipe(origin);
+            origin.on('error', () => socket.destroy()); socket.on('error', () => origin.destroy());
+        });
+        upstream.on('response', () => socket.destroy());
+        upstream.on('error', () => socket.destroy());
+        upstream.end();
+    });
     try {
         await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', `/CN=${targetHost}`,
             '-addext', `subjectAltName=IP:${targetHost}`, '-keyout', path.join(work, 'key.pem'), '-out', path.join(work, 'cert.pem')]);
         target.setSecureContext({ key: await readFile(path.join(work, 'key.pem')), cert: await readFile(path.join(work, 'cert.pem')) });
-        target.on('request', (req, res) => {
+        const record = (req) => ({ viaProxy: tunneledPorts.has(req.socket.remotePort), leakedProxyAuthorization: !!req.headers['proxy-authorization'] });
+        const respond = (req, res) => {
             const viaProxy = tunneledPorts.has(req.socket.remotePort);
-            hits.set(req.url, { viaProxy });
-            res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', Connection: 'close' });
-            res.end(JSON.stringify({ viaProxy }));
-        });
+            hits.set(req.url, record(req));
+            res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'close' });
+            res.end(`<!doctype html><html><body><pre>${JSON.stringify({ viaProxy })}</pre></body></html>`);
+        };
+        target.on('request', respond); plainTarget.on('request', respond);
+        for (const server of websocketServers) {
+            server.on('connection', (socket, req) => {
+                hits.set(req.url, record(req));
+                socket.on('message', (message) => socket.send(`echo:${message}`));
+            });
+        }
         proxy.on('connect', (req, socket, head) => {
+            requests.push(`CONNECT ${req.url}`);
             sockets.add(socket); socket.on('close', () => sockets.delete(socket));
             if (proxyOffline) { socket.destroy(); return; }
-            const expected = `Basic ${Buffer.from('midorivpn:fixture-token').toString('base64')}`;
-            if (rejectCredentials || req.headers['proxy-authorization'] !== expected) {
+            if (!authorized(req)) {
                 challenges++;
                 socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="midori-fixture"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
                 return;
             }
             authenticated++;
-            const upstream = connect(target.address().port, targetHost, () => {
+            const requested = new URL(`http://${req.url}`);
+            const port = Number(requested.port);
+            if (requested.hostname !== targetHost || ![target.address().port, httpTargetPort].includes(port)) { socket.destroy(); return; }
+            const upstream = connect(port, targetHost, () => {
                 tunneledPorts.add(upstream.localPort);
                 socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
                 if (head.length) upstream.write(head);
@@ -215,6 +286,7 @@ async function test(kind) {
         const controlPort = await listen(control);
         const proxyPort = await listen(proxy);
         const targetPort = await listen(target);
+        httpTargetPort = await listen(plainTarget);
         const controlUrl = `http://127.0.0.1:${controlPort}`;
         const build = await run(globalThis.process.execPath, ['config/webpack.prod.js'], { cwd: root, maxBuffer: 8 * 1024 * 1024,
             env: { ...globalThis.process.env, BROWSER: kind === 'chrome' ? 'chrome' : 'firefox', APP_ENV: 'production',
@@ -237,15 +309,34 @@ async function test(kind) {
         const { client, probe } = running;
         const atProbe = async () => { await client.navigate(probe); await until(() => client.eval('typeof window.command === "function"'), 'probe page'); };
         const command = async (type) => { await atProbe(); return client.eval(`window.command(${JSON.stringify(type)})`); };
-        const visit = async (name, allowed, viaProxy) => {
+        const visit = async (name, allowed, viaProxy, protocol = 'https') => {
             const pathname = `/check-${name}`;
-            try { await client.navigate(`https://${targetHost}:${targetPort}${pathname}`); } catch (error) {
+            const port = protocol === 'http' ? httpTargetPort : targetPort;
+            try { await client.navigate(`${protocol}://${targetHost}:${port}${pathname}`); } catch (error) {
                 if (allowed) throw error;
             }
             if (allowed) await until(async () => hits.has(pathname), `target ${name}`);
             else await delay(300);
             assert.equal(hits.has(pathname), allowed, `${kind}: unexpected target access: ${name}`);
-            if (allowed) assert.equal(hits.get(pathname).viaProxy, viaProxy, `${kind}: wrong route: ${name}`);
+            if (allowed) {
+                assert.equal(hits.get(pathname).viaProxy, viaProxy, `${kind}: wrong route: ${name}`);
+                assert.equal(hits.get(pathname).leakedProxyAuthorization, false, `${kind}: credentials reached origin: ${name}`);
+            }
+        };
+        const socketProbe = async (protocol, label, allowed) => {
+            const pathname = `/socket-${protocol}-${label}`;
+            const address = `${protocol}://${targetHost}:${protocol === 'ws' ? httpTargetPort : targetPort}${pathname}`;
+            const connected = await client.eval(`new Promise(resolve => {
+                let socket;
+                try { socket = new WebSocket(${JSON.stringify(address)}); } catch { resolve(false); return; }
+                const timer = setTimeout(() => { socket.close(); resolve(false); }, 5000);
+                socket.onopen = () => socket.send('protocol-fixture');
+                socket.onmessage = event => { clearTimeout(timer); socket.close(); resolve(event.data === 'echo:protocol-fixture'); };
+                socket.onerror = () => { clearTimeout(timer); resolve(false); };
+            })`);
+            assert.equal(connected, allowed, `${kind}: ${protocol} result for ${label}`);
+            assert.equal(hits.has(pathname), allowed, `${kind}: unexpected ${protocol} origin access for ${label}`);
+            if (allowed) assert.deepEqual(hits.get(pathname), { viaProxy: true, leakedProxyAuthorization: false });
         };
         await atProbe(); await client.eval('window.seed()');
         await visit('off', true, false);
@@ -261,11 +352,23 @@ async function test(kind) {
         assert.equal(connected.configurationState, 'applied', JSON.stringify(connected));
         assert.equal(connected.blockingState, 'inactive');
         await visit('connected', true, true);
+        forwardEnabled = false;
+        await visit('connect-only-http', false, false, 'http');
+        assert.equal((await command('getConnectionSnapshot')).desiredState, 'on');
+        forwardEnabled = true;
+        await visit('http-forward', true, true, 'http');
+        await socketProbe('ws', 'connected', true);
+        await visit('wss-page', true, true);
+        await socketProbe('wss', 'connected', true);
         console.log(`${kind}: authenticated proxy route passed`);
         assert.ok(challenges > 0 && authenticated > 0, 'No authenticated 407 exchange observed');
+        await visit('ws-failure-page', true, true, 'http');
         proxyOffline = true;
         for (const socket of sockets) socket.destroy();
+        await socketProbe('ws', 'proxy-down', false);
+        await socketProbe('wss', 'proxy-down', false);
         await visit('proxy-down', false);
+        await visit('http-proxy-down', false, false, 'http');
         proxyOffline = false;
         await visit('recovered', true, true);
         await atProbe(); await client.eval('window.expire()');
@@ -275,6 +378,7 @@ async function test(kind) {
         }, 'session blocking', 45000);
         assert.equal(expired.desiredState, 'on');
         await visit('expired', false);
+        await visit('http-expired', false, false, 'http');
         await atProbe(); await client.eval('window.seed()');
         await command('connectBrowser');
         rejectCredentials = true;
@@ -285,13 +389,20 @@ async function test(kind) {
         assert.equal(disconnected.desiredState, 'off');
         assert.equal(disconnected.blockingState, 'inactive');
         await visit('explicit-off', true, false);
-        console.log(`PASS ${kind}: real 407 authentication, proxy failure/recovery, expired session stays on and blocked, credential rejection, explicit release`);
+        await visit('http-explicit-off', true, false, 'http');
+        console.log(`PASS ${kind}: HTTP/HTTPS/WS/WSS through an authenticated fixture proxy, CONNECT-only HTTP rejection, no direct fallback on failure/expiry, explicit release`);
+    } catch (error) {
+        console.error('Fixture proxy requests:', requests);
+        const details = await readFile(path.join(work, 'browser.log'), 'utf8').catch(() => '');
+        if (details) console.error(details.slice(-12000));
+        throw error;
     } finally {
         running?.client.close();
         if (running?.process && running.process.exitCode === null) running.process.kill('SIGTERM');
         for (const socket of sockets) socket.destroy();
-        control.closeAllConnections(); target.closeAllConnections(); proxy.closeAllConnections();
-        control.close(); target.close(); proxy.close();
+        for (const server of websocketServers) { for (const socket of server.clients) socket.terminate(); server.close(); }
+        control.closeAllConnections(); target.closeAllConnections(); plainTarget.closeAllConnections(); proxy.closeAllConnections();
+        control.close(); target.close(); plainTarget.close(); proxy.close();
         closeSync(log);
     }
 }

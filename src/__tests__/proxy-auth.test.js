@@ -15,6 +15,13 @@ beforeEach(() => {
 });
 
 describe('proxy authentication', () => {
+    it.each(['http', 'https', 'ws', 'wss'])('authenticates %s at the same authorized proxy endpoint', async (protocol) => {
+        expect(await handler({ ...challenge, url: `${protocol}://destination.example/resource` })).toHaveProperty('authCredentials');
+    });
+    it('does not release proxy credentials for unsupported protocols', async () => {
+        expect(await handler({ ...challenge, url: 'ftp://destination.example/' })).toEqual({ cancel: true });
+        expect(getToken).not.toHaveBeenCalled();
+    });
     it('responds to an authorized proxy with credentials', async () => {
         expect(await handler(challenge)).toEqual({ authCredentials: { username: 'midorivpn', password: 'fixture-token' } });
         expect(refreshToken).not.toHaveBeenCalled();

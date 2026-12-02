@@ -1,7 +1,7 @@
 import { ensureValidAccessToken } from '../lib/api';
 import log from './logger.js';
 import { hasRequiredVpnPermissions } from './permissions.js';
-import { resolveProxyServer, buildBypassDomains } from './proxy-routing';
+import { resolveProxyServer, buildBypassDomains, browserProxyProtocol } from './proxy-routing';
 import browser from 'webextension-polyfill';
 import { isFirefox } from './vars.js';
 import { normalizeConnectionSnapshot } from './connection-state';
@@ -10,7 +10,7 @@ const bypassDomains = [...new Set(buildBypassDomains({
     apiUrl: process.env.API_URL || '',
     authentikIssuer: process.env.AUTHENTIK_ISSUER || '',
 }))];
-const chromiumBypassList = [...bypassDomains, '<-loopback>'];
+const chromiumBypassList = ['<-loopback>', ...bypassDomains];
 
 const getLocalStorage = (keys) => new Promise((resolve) => {
     chrome.storage.local.get(keys, (storage) => resolve(chrome.runtime?.lastError ? { store: { state: true } } : storage || {}));
@@ -54,6 +54,8 @@ export const handleProxy = async (details) => {
             log.info('proxy', 'VPN toggle OFF, direct ->', hostname);
             return { type: 'direct' };
         }
+        const protocol = browserProxyProtocol(details.url);
+        if (!protocol) return [blockProxyRequest(), null];
 
         const hasVpnPermission = await hasRequiredVpnPermissions();
         if (!hasVpnPermission) {
@@ -70,9 +72,9 @@ export const handleProxy = async (details) => {
             return [blockProxyRequest(), null];
         }
 
-        log.info('proxy:dbg', `resolved → http://${proxyServer.host}:${proxyServer.port}`);
+        log.info('proxy:dbg', `resolved → ${proxyServer.scheme}://${proxyServer.host}:${proxyServer.port}`);
 
-        // HTTP CONNECT tunnel
+        // The browser selects HTTP forwarding or CONNECT for the URL protocol.
         const proxyInfo = {
             type: proxyServer.scheme || 'http',
             host: proxyServer.host,
@@ -83,9 +85,7 @@ export const handleProxy = async (details) => {
             return [blockProxyRequest(), null];
         }
 
-        log.info('proxy:dbg', 'token OK, routing', proxyServer.scheme?.toUpperCase() || 'HTTP', 'CONNECT', hostname, '->', `${proxyServer.host}:${proxyServer.port}`);
-
-        log.info('proxy', 'route', proxyServer.scheme?.toUpperCase() || 'HTTP', 'CONNECT', hostname, '->', `${proxyServer.host}:${proxyServer.port}`);
+        log.info('proxy', 'route', protocol.toUpperCase(), hostname, 'via', `${proxyServer.scheme}://${proxyServer.host}:${proxyServer.port}`);
         return [proxyInfo, null];
     } catch (e) {
         log.error('proxy', 'handleProxy error:', e);
@@ -138,7 +138,7 @@ export const isProxyConfigurationApplied = async (proxy) => {
     return settings?.levelOfControl === 'controlled_by_this_extension' &&
         settings?.value?.mode === 'fixed_servers' &&
         actual?.scheme === proxy.scheme && actual?.host === proxy.host && actual?.port === proxy.port &&
-        Array.isArray(bypass) && JSON.stringify([...bypass].sort()) === JSON.stringify([...chromiumBypassList].sort());
+        Array.isArray(bypass) && JSON.stringify(bypass) === JSON.stringify(chromiumBypassList);
 };
 
 export const enableProxy = async (proxy) => {

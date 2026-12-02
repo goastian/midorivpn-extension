@@ -74,6 +74,16 @@ describe('proxy configuration evidence', () => {
         expect(await enableProxy(proxy)).toBe(false);
     });
 
+    it('rejects reordered bypass rules that would proxy explicit control hosts', async () => {
+        settingsApi.get.mockImplementation((_details, callback) => callback({
+            value: { ...mocks.settings, rules: { ...mocks.settings.rules,
+                bypassList: [...mocks.settings.rules.bypassList.slice(1), '<-loopback>'],
+            } },
+            levelOfControl: mocks.level,
+        }));
+        expect(await enableProxy(proxy)).toBe(false);
+    });
+
     it('requires the Firefox routing listener and does not use Chromium settings', async () => {
         mocks.firefox = true;
         expect(await enableProxy(proxy)).toBe(true);
@@ -93,6 +103,17 @@ describe('proxy configuration evidence', () => {
 });
 
 describe('Firefox routing uses intent and the applied endpoint', () => {
+    it.each(['http', 'https', 'ws', 'wss'])('keeps %s on the applied proxy without a direct fallback', async (protocol) => {
+        mocks.data.store = { ...createConnectionSnapshot(), desiredState: 'on', configurationState: 'applied', appliedProxy: proxy };
+        expect(await handleProxy({ url: `${protocol}://destination.example/resource` })).toEqual([
+            { type: 'https', host: 'proxy.example', port: 443 }, null,
+        ]);
+    });
+
+    it('does not treat unsupported schemes as permission for direct access', async () => {
+        mocks.data.store = { ...createConnectionSnapshot(), desiredState: 'on', configurationState: 'applied', appliedProxy: proxy };
+        expect(await handleProxy({ url: 'ftp://destination.example/' })).toEqual([{ type: 'https', host: '127.0.0.1', port: 1 }, null]);
+    });
     it('uses direct only for explicit off intent', async () => {
         expect(await handleProxy({ url: 'https://destination.example/' })).toEqual({ type: 'direct' });
     });

@@ -4,6 +4,8 @@
 
 ### Features & Enhancements
 
+- Cover HTTP/HTTPS/WS/WSS explicitly in routing and proxy authentication, preserving the selected proxy transport and fail-closed behavior. Keep Chromium's explicit control-host bypasses after the subtractive loopback rule and verify their order. Expand the local browser fixture with HTTP forwarding, WS/WSS echo traffic and CONNECT-only HTTP rejection; document the Core's opt-in G13 rollout.
+
 - Handle proxy 407 authentication with browser-specific asynchronous adapters, endpoint checks, bounded retries and timeouts.
 - Keep connection intent and persist browser request blocking across session, permission and configuration failures. Recover the requested route on background startup and track expiry without requiring a refresh token.
 - Complete background ownership of proxy settings and logout, verify Chromium changes and release, and generate browser-specific background manifests. Add real local proxy integration tests for Firefox and Chromium.

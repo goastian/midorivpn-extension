@@ -6,6 +6,7 @@ export const MAX_VERIFICATION_AGE_MS = 60_000;
 export type ConnectionSnapshot = {
     schemaVersion: number;
     desiredState: 'on' | 'off';
+    blockingState: 'active' | 'inactive' | 'unknown';
     configurationState: 'unknown' | 'not_applied' | 'applying' | 'applied' | 'removing' | 'error';
     effectiveServerId: string | null;
     appliedProxy: ProxyServer | null;
@@ -29,6 +30,7 @@ export function createConnectionSnapshot(now = Date.now()): ConnectionSnapshot {
     return {
         schemaVersion: CONNECTION_SCHEMA_VERSION,
         desiredState: 'off',
+        blockingState: 'inactive',
         configurationState: 'not_applied',
         effectiveServerId: null,
         appliedProxy: null,
@@ -59,6 +61,7 @@ export function normalizeConnectionSnapshot(value: unknown, now = Date.now()): C
     return {
         ...initial,
         desiredState: raw.desiredState === 'on' ? 'on' : 'off',
+        blockingState: raw.blockingState === 'active' || raw.blockingState === 'inactive' ? raw.blockingState : 'unknown',
         configurationState: configStates.includes(String(raw.configurationState))
             ? raw.configurationState as ConnectionSnapshot['configurationState'] : 'unknown',
         effectiveServerId: typeof raw.effectiveServerId === 'string' ? raw.effectiveServerId : null,
@@ -85,6 +88,7 @@ export function getConnectionStatus(value: unknown, now = Date.now()) {
     if (snapshot.failureReason || snapshot.configurationState === 'error') return 'error';
     if (snapshot.configurationState === 'applying') return 'connecting';
     if (snapshot.configurationState === 'removing') return 'disconnecting';
+    if (snapshot.blockingState === 'active') return 'blocked';
     if (snapshot.desiredState === 'off' && snapshot.configurationState === 'not_applied') return 'off';
 
     const proof = snapshot.verification;
@@ -112,6 +116,7 @@ export function getConnectionPresentation(value: unknown, now = Date.now()) {
         auth_required: ['Sign in required', 'Session expired.', 'Sign in again to restore your browser connection.'],
         conflict: ['Connection unavailable', 'Check browser settings.', 'Proxy control or required permissions are unavailable.'],
         error: ['Connection error', 'Connection needs attention.', 'Your browser connection could not be confirmed.'],
+        blocked: ['Web requests blocked', 'Connection paused safely.', 'Reconnect or disconnect to resume browser requests.'],
     };
     const [label, heading, defaultDescription] = descriptions[state];
     const snapshot = normalizeConnectionSnapshot(value, now);
@@ -119,6 +124,10 @@ export function getConnectionPresentation(value: unknown, now = Date.now()) {
         ? 'Proxy configured. Your browser exit has not been verified.' : defaultDescription;
     if (snapshot.failureReason === 'server_changed') description = 'Reconnect to apply your selected location. Your browser exit is not verified.';
     if (snapshot.failureReason === 'release_failed') description = 'Your browser proxy settings could not be released.';
+    if (snapshot.blockingState === 'active' && !['connecting', 'disconnecting'].includes(state)) {
+        description = `Web requests are blocked. ${description}`;
+    }
+    if (snapshot.failureReason === 'blocking_unavailable') description = 'Browser request blocking is unavailable. Check extension permissions.';
     return {
         state, label, heading, description,
         verified: state === 'connected',

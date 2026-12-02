@@ -1,9 +1,4 @@
 // @ts-expect-error untyped JS module
-import { disableBadge } from './badge';
-import { clearTokens } from '../lib/api';
-// @ts-expect-error untyped JS module
-import { disableProxy } from './proxy';
-// @ts-expect-error untyped JS module
 import log from './logger.js';
 
 const API_URL = process.env.API_URL || '';
@@ -133,15 +128,15 @@ class Auth {
   }
 
   async logout() {
-    try {
-      await disableProxy();
-    } catch { /* ignore */ }
-
-    await clearTokens();
-    if (typeof chrome !== 'undefined' && chrome.storage?.local?.clear) {
-      await chrome.storage.local.clear();
-    }
-    await disableBadge();
+    await new Promise<void>((resolve, reject) => {
+      chrome.runtime.sendMessage({ type: 'logout' }, (response) => {
+        if (chrome.runtime.lastError || !response?.success) {
+          reject(new Error(chrome.runtime.lastError?.message || response?.error || 'Could not sign out'));
+          return;
+        }
+        resolve();
+      });
+    });
     if (typeof window !== 'undefined' && window.close) {
       window.close();
     }

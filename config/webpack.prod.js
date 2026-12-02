@@ -8,6 +8,8 @@ const fs = require('fs');
 
 config.mode = 'production';
 config.devtool = false;
+const testOutput = process.env.PROXY_TEST_OUTPUT_DIR;
+if (testOutput) config.output.path = path.resolve(testOutput, 'extension');
 
 var packageInfo = JSON.parse(fs.readFileSync('package.json', 'utf-8'))
 
@@ -43,7 +45,7 @@ const zipFilename = targetBrowser
 config.plugins = (config.plugins || []).concat(
     new ZipPlugin({
         filename: zipFilename,
-        path: path.join(__dirname, '../', 'zip'),
+        path: testOutput ? path.resolve(testOutput, 'zip') : path.join(__dirname, '../', 'zip'),
     }),
 );
 

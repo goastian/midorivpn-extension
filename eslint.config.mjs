@@ -61,6 +61,11 @@ export default [
         },
     },
     {
+        files: ['scripts/**/*.mjs'],
+        languageOptions: { globals: { ...globals.node, WebSocket: 'readonly' } },
+        rules: { 'no-console': 'off' },
+    },
+    {
         files: ['webpack.config.js', 'config/**/*.js', 'compress-pngs.js', 'vitest.config.mjs'],
         languageOptions: {
             globals: { ...globals.node },

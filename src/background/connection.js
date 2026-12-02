@@ -3,6 +3,7 @@ import { disableProxy, enableProxy, isProxyConfigurationApplied, validateProxyRe
 import { resolveProxyServer } from '../utils/proxy-routing';
 import { hasRequiredVpnPermissions } from '../utils/permissions';
 import { normalizeConnectionSnapshot, unverifiedExit } from '../utils/connection-state';
+import { setTrafficBlocked } from './traffic-guard';
 
 let pending = Promise.resolve();
 
@@ -34,38 +35,24 @@ async function inspectConfiguration(proxy) {
     }
 }
 
-export const initializeConnection = () => serialize(async () => {
-    const snapshot = await read();
-    const { server } = await browser.storage.local.get('server');
-    const proxy = snapshot.appliedProxy || resolveProxyServer(server?.active);
-    let configurationState = snapshot.configurationState;
-    let failureReason = snapshot.failureReason;
-    if (snapshot.desiredState === 'on') {
-        const permitted = await hasRequiredVpnPermissions();
-        const applied = permitted && await inspectConfiguration(proxy);
-        configurationState = applied ? 'applied' : 'unknown';
-        failureReason = applied ? null : permitted ? 'proxy_conflict' : 'missing_permissions';
-    } else if (configurationState !== 'not_applied') {
-        configurationState = 'unknown';
+async function holdTraffic(snapshot, failureReason = snapshot.failureReason) {
+    let blockingState;
+    try {
+        blockingState = await setTrafficBlocked(true);
+    } catch {
+        blockingState = 'unknown';
+        failureReason = 'blocking_unavailable';
     }
-    return save(snapshot, {
-        configurationState,
-        failureReason,
-        appliedProxy: snapshot.desiredState === 'on' ? proxy : snapshot.appliedProxy,
-        effectiveServerId: snapshot.effectiveServerId || (snapshot.desiredState === 'on' ? server?.active?.id ?? null : null),
-        configurationId: configurationState === 'applied' ? crypto.randomUUID() : null,
-        appliedAt: configurationState === 'applied' ? Date.now() : null,
-        verification: unverifiedExit(),
-    });
-});
+    return save(snapshot, { blockingState, failureReason, verification: unverifiedExit() });
+}
 
-export const connectBrowser = () => serialize(async () => {
+async function applyConnection() {
     let snapshot = await read();
     const { server } = await browser.storage.local.get('server');
     const selected = server?.active;
     const proxy = resolveProxyServer(selected);
     if (snapshot.desiredState === 'on' && snapshot.configurationState === 'applied' &&
-        !snapshot.failureReason && snapshot.effectiveServerId === selected?.id &&
+        !snapshot.failureReason && snapshot.blockingState === 'inactive' && snapshot.effectiveServerId === selected?.id &&
         sameProxy(snapshot.appliedProxy, proxy) && await hasRequiredVpnPermissions() &&
         await inspectConfiguration(proxy)) return snapshot;
 
@@ -74,6 +61,8 @@ export const connectBrowser = () => serialize(async () => {
         verification: unverifiedExit(), failureReason: null,
     });
     try {
+        snapshot = await holdTraffic(snapshot, null);
+        if (snapshot.blockingState !== 'active') throw new Error('blocking_unavailable');
         const ready = await validateProxyReady();
         if (!ready.ok) {
             const reason = ready.error === 'Login session expired' ? 'auth_required' :
@@ -84,19 +73,23 @@ export const connectBrowser = () => serialize(async () => {
         if (!await enableProxy(proxy)) throw new Error('proxy_conflict');
         const { server: latest } = await browser.storage.local.get('server');
         const changed = latest?.active?.id !== selected?.id || !sameProxy(resolveProxyServer(latest?.active), proxy);
-        return save(snapshot, {
+        snapshot = await save(snapshot, {
             configurationState: 'applied', effectiveServerId: selected.id, appliedProxy: proxy,
             configurationId: crypto.randomUUID(), appliedAt: Date.now(),
             verification: unverifiedExit(), failureReason: changed ? 'server_changed' : null,
         });
+        if (changed) return snapshot;
+        const blockingState = await setTrafficBlocked(false);
+        return save(snapshot, { blockingState });
     } catch (error) {
-        const reason = ['auth_required', 'missing_permissions', 'server_changed', 'proxy_conflict', 'proxy_unavailable'].includes(error.message)
+        const reason = ['auth_required', 'missing_permissions', 'server_changed', 'proxy_conflict', 'proxy_unavailable', 'blocking_unavailable'].includes(error.message)
             ? error.message : 'configuration_failed';
-        return save(snapshot, { configurationState: 'error', failureReason: reason, verification: unverifiedExit() });
+        snapshot = await save(snapshot, { configurationState: 'error', failureReason: reason, verification: unverifiedExit() });
+        return holdTraffic(snapshot, reason);
     }
-});
+}
 
-export const disconnectBrowser = () => serialize(async () => {
+async function releaseConnection() {
     let snapshot = await read();
     snapshot = await save(snapshot, {
         desiredState: 'off', configurationState: 'removing',
@@ -104,22 +97,38 @@ export const disconnectBrowser = () => serialize(async () => {
     });
     try {
         if (!await disableProxy()) throw new Error('Proxy configuration was not released');
+        const blockingState = await setTrafficBlocked(false);
         return save(snapshot, {
             configurationState: 'not_applied', effectiveServerId: null, appliedProxy: null,
-            configurationId: null, appliedAt: null,
+            configurationId: null, appliedAt: null, blockingState,
         });
     } catch {
         return save(snapshot, { configurationState: 'error', failureReason: 'release_failed' });
+    }
+}
+
+export const connectBrowser = () => serialize(applyConnection);
+export const disconnectBrowser = () => serialize(releaseConnection);
+
+export const initializeConnection = () => serialize(async () => {
+    const snapshot = await read();
+    if (snapshot.desiredState === 'on') {
+        await holdTraffic(snapshot, null);
+        return applyConnection();
+    }
+    if (snapshot.configurationState !== 'not_applied') return releaseConnection();
+    try {
+        return save(snapshot, { blockingState: await setTrafficBlocked(false), verification: unverifiedExit() });
+    } catch {
+        return save(snapshot, { blockingState: 'unknown', failureReason: 'blocking_unavailable', verification: unverifiedExit() });
     }
 });
 
 export const invalidateConnection = (failureReason) => serialize(async () => {
     const snapshot = await read();
     if (snapshot.desiredState === 'off' && snapshot.configurationState === 'not_applied') return snapshot;
-    return save(snapshot, {
-        failureReason: failureReason === undefined ? snapshot.failureReason : failureReason,
-        verification: unverifiedExit(),
-    });
+    if (failureReason === undefined) return save(snapshot, { verification: unverifiedExit() });
+    return holdTraffic(snapshot, failureReason);
 });
 
 export const checkAppliedConnection = () => serialize(async () => {
@@ -135,5 +144,5 @@ export const checkAppliedConnection = () => serialize(async () => {
         failureReason = 'proxy_conflict';
     }
     if (failureReason === snapshot.failureReason) return snapshot;
-    return save(snapshot, { failureReason, verification: unverifiedExit() });
+    return holdTraffic(snapshot, failureReason);
 });

@@ -12,7 +12,11 @@ vi.mock('../lib/api', () => ({
 vi.mock('../utils/permissions.js', () => ({ hasRequiredVpnPermissions: async () => mocks.permits }));
 vi.mock('../utils/logger.js', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('webextension-polyfill', () => ({ default: {
-    proxy: { onRequest: { hasListener: () => mocks.listenerRegistered } },
+    proxy: {
+        onRequest: { hasListener: () => mocks.listenerRegistered },
+        settings: { get: async () => ({ levelOfControl: 'controllable_by_this_extension', value: { proxyType: 'system' } }) },
+    },
+    webRequest: { onAuthRequired: { hasListeners: () => true } },
 } }));
 
 import { disableProxy, enableProxy, handleProxy } from '../utils/proxy';
@@ -41,6 +45,7 @@ beforeEach(() => {
     };
     vi.stubGlobal('chrome', {
         runtime: mocks.runtime, proxy: { settings: settingsApi },
+        webRequest: { onAuthRequired: { hasListeners: () => true } },
         storage: { local: { get: (_keys, callback) => callback(mocks.data) } },
     });
 });
@@ -94,20 +99,20 @@ describe('Firefox routing uses intent and the applied endpoint', () => {
 
     it('keeps a migrated on request from becoming direct without applied configuration', async () => {
         mocks.data.store = { state: true };
-        expect(await handleProxy({ url: 'https://destination.example/' })).toEqual({ type: 'https', host: '127.0.0.1', port: 1 });
+        expect(await handleProxy({ url: 'https://destination.example/' })).toEqual([{ type: 'https', host: '127.0.0.1', port: 1 }, null]);
     });
 
     it('routes through the applied endpoint rather than an unapplied selection', async () => {
-        mocks.data.store = { ...createConnectionSnapshot(), desiredState: 'on', appliedProxy: proxy };
+        mocks.data.store = { ...createConnectionSnapshot(), desiredState: 'on', configurationState: 'applied', appliedProxy: proxy };
         mocks.data.server.active = { endpoint: 'different.example', proxy_port: 8888 };
-        expect(await handleProxy({ url: 'https://destination.example/' })).toMatchObject({
-            type: 'https', host: 'proxy.example', port: 443,
-        });
+        expect(await handleProxy({ url: 'https://destination.example/' })).toEqual([
+            { type: 'https', host: 'proxy.example', port: 443 }, null,
+        ]);
     });
 
     it('keeps on intent when permissions are lost and blocks the request', async () => {
         mocks.data.store = { ...createConnectionSnapshot(), desiredState: 'on', appliedProxy: proxy, failureReason: 'missing_permissions' };
         mocks.permits = false;
-        expect(await handleProxy({ url: 'https://destination.example/' })).toEqual({ type: 'https', host: '127.0.0.1', port: 1 });
+        expect(await handleProxy({ url: 'https://destination.example/' })).toEqual([{ type: 'https', host: '127.0.0.1', port: 1 }, null]);
     });
 });

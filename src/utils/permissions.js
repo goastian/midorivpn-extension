@@ -3,7 +3,7 @@ import log from './logger.js';
 
 // 'alarms' and 'storage' are required permissions in the manifest (always granted),
 // so they must NOT be included in optional permission requests.
-const COMMON_API_PERMISSIONS = ['proxy', 'tabs', 'webRequest', 'webNavigation'];
+const COMMON_API_PERMISSIONS = ['proxy', 'tabs', 'webRequest', 'webNavigation', 'declarativeNetRequest'];
 const BROWSER_SPECIFIC_PERMISSIONS = isFirefox
     ? ['webRequestBlocking']
     : ['webRequestAuthProvider'];
@@ -26,7 +26,7 @@ const callbackResult = (fn) => new Promise((resolve) => {
 });
 
 export const hasRequiredVpnPermissions = async () => {
-    if (!chrome?.permissions?.contains) return true;
+    if (!chrome?.permissions?.contains) return false;
 
     try {
         const contains = await callbackResult((done) => {
@@ -46,16 +46,10 @@ export const hasRequiredVpnPermissions = async () => {
                 (allPermissions.origins.includes('<all_urls>') || allPermissions.origins.includes('*://*/*'));
             const hasApiPerms = Array.isArray(allPermissions?.permissions) &&
                 COMMON_API_PERMISSIONS.every((p) => allPermissions.permissions.includes(p));
-            if (hasOrigins || hasApiPerms) return true;
+            const hasSpecific = BROWSER_SPECIFIC_PERMISSIONS.every((p) => allPermissions?.permissions?.includes(p));
+            if (hasOrigins && hasApiPerms && hasSpecific) return true;
         }
     } catch (_) { /* ignore */ }
-
-    // Fallback: Check if runtime APIs are available
-    const hasProxyApi = (typeof browser !== 'undefined' && Boolean(browser?.proxy)) || (typeof chrome !== 'undefined' && Boolean(chrome?.proxy));
-    const hasWebRequestApi = (typeof browser !== 'undefined' && Boolean(browser?.webRequest)) || (typeof chrome !== 'undefined' && Boolean(chrome?.webRequest));
-    if (hasProxyApi && hasWebRequestApi) {
-        return true;
-    }
 
     return false;
 };

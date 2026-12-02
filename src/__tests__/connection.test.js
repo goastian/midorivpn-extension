@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
     data: {},
     writes: [],
     enable: vi.fn(), disable: vi.fn(), inspect: vi.fn(), validate: vi.fn(), permissions: vi.fn(),
+    guard: vi.fn(),
 }));
 vi.mock('webextension-polyfill', () => ({ default: { storage: { local: {
     get: async () => structuredClone(mocks.data),
@@ -18,6 +19,7 @@ vi.mock('../utils/proxy', () => ({
     isProxyConfigurationApplied: mocks.inspect, validateProxyReady: mocks.validate,
 }));
 vi.mock('../utils/permissions', () => ({ hasRequiredVpnPermissions: mocks.permissions }));
+vi.mock('../background/traffic-guard', () => ({ setTrafficBlocked: mocks.guard }));
 
 const selected = { id: 'server-1', endpoint: 'proxy.example', proxy_port: 443 };
 const proxy = { host: 'proxy.example', port: 443, scheme: 'https' };
@@ -33,6 +35,7 @@ beforeEach(async () => {
     mocks.inspect.mockResolvedValue(true);
     mocks.validate.mockResolvedValue({ ok: true, proxy });
     mocks.permissions.mockResolvedValue(true);
+    mocks.guard.mockImplementation(async (blocked) => blocked ? 'active' : 'inactive');
     controller = await import('../background/connection');
 });
 
@@ -42,7 +45,7 @@ describe('background connection snapshot', () => {
         const snapshot = await controller.initializeConnection();
         expect(snapshot).toMatchObject({ desiredState: 'on', configurationState: 'applied', appliedProxy: proxy });
         expect(snapshot).not.toHaveProperty('state');
-        expect(mocks.inspect).toHaveBeenCalledWith(proxy);
+        expect(mocks.enable).toHaveBeenCalledWith(proxy);
         expect(getConnectionStatus(snapshot)).toBe('unverified');
     });
 
@@ -77,7 +80,7 @@ describe('background connection snapshot', () => {
     it('keeps intent when applying the proxy fails', async () => {
         mocks.enable.mockRejectedValue(new Error('Browser setting failed'));
         const snapshot = await controller.connectBrowser();
-        expect(snapshot).toMatchObject({ desiredState: 'on', configurationState: 'error', failureReason: 'configuration_failed' });
+        expect(snapshot).toMatchObject({ desiredState: 'on', configurationState: 'error', failureReason: 'configuration_failed', blockingState: 'active' });
         expect(getConnectionStatus(snapshot)).toBe('error');
     });
 
@@ -112,7 +115,7 @@ describe('background connection snapshot', () => {
 
     it('keeps connection intent after session loss and control conflicts', async () => {
         await controller.connectBrowser();
-        expect(await controller.invalidateConnection('auth_required')).toMatchObject({ desiredState: 'on', failureReason: 'auth_required' });
+        expect(await controller.invalidateConnection('auth_required')).toMatchObject({ desiredState: 'on', failureReason: 'auth_required', blockingState: 'active' });
         mocks.inspect.mockResolvedValue(false);
         expect(await controller.checkAppliedConnection()).toMatchObject({ desiredState: 'on', failureReason: 'proxy_conflict' });
     });
@@ -142,5 +145,27 @@ describe('background connection snapshot', () => {
         const snapshot = await controller.disconnectBrowser();
         expect(snapshot).toMatchObject({ desiredState: 'off', configurationState: 'not_applied', appliedProxy: null, configurationId: null });
         expect(getConnectionStatus(snapshot)).toBe('off');
+    });
+
+    it('keeps traffic blocked throughout configuration and releases it only on success', async () => {
+        mocks.enable.mockImplementation(async () => {
+            expect(mocks.data.store.blockingState).toBe('active');
+            expect(mocks.guard).not.toHaveBeenCalledWith(false);
+            return true;
+        });
+        expect(await controller.connectBrowser()).toMatchObject({ blockingState: 'inactive' });
+        expect(mocks.guard.mock.calls.map(([blocked]) => blocked)).toEqual([true, false]);
+    });
+
+    it('refuses to enable a proxy when the persistent guard cannot be installed', async () => {
+        mocks.guard.mockRejectedValue(new Error('Permission denied'));
+        expect(await controller.connectBrowser()).toMatchObject({ desiredState: 'on', blockingState: 'unknown', failureReason: 'blocking_unavailable' });
+        expect(mocks.enable).not.toHaveBeenCalled();
+    });
+
+    it('restores on intent as blocked when the session is gone after a restart', async () => {
+        await controller.connectBrowser();
+        mocks.validate.mockResolvedValue({ ok: false, error: 'Login session expired' });
+        expect(await controller.initializeConnection()).toMatchObject({ desiredState: 'on', blockingState: 'active', failureReason: 'auth_required' });
     });
 });

@@ -1,4 +1,4 @@
-import { ensureValidAccessToken, getProxyScopedToken } from '../lib/api';
+import { ensureValidAccessToken } from '../lib/api';
 import log from './logger.js';
 import { hasRequiredVpnPermissions } from './permissions.js';
 import { resolveProxyServer, buildBypassDomains } from './proxy-routing';
@@ -6,13 +6,14 @@ import browser from 'webextension-polyfill';
 import { isFirefox } from './vars.js';
 import { normalizeConnectionSnapshot } from './connection-state';
 
-const bypassDomains = buildBypassDomains({
+const bypassDomains = [...new Set(buildBypassDomains({
     apiUrl: process.env.API_URL || '',
     authentikIssuer: process.env.AUTHENTIK_ISSUER || '',
-});
+}))];
+const chromiumBypassList = [...bypassDomains, '<-loopback>'];
 
 const getLocalStorage = (keys) => new Promise((resolve) => {
-    chrome.storage.local.get(keys, (storage) => resolve(storage || {}));
+    chrome.storage.local.get(keys, (storage) => resolve(chrome.runtime?.lastError ? { store: { state: true } } : storage || {}));
 });
 
 const blockProxyRequest = () => ({ type: 'https', host: '127.0.0.1', port: 1 });
@@ -57,16 +58,16 @@ export const handleProxy = async (details) => {
         const hasVpnPermission = await hasRequiredVpnPermissions();
         if (!hasVpnPermission) {
             log.warn('proxy', 'Missing <all_urls> permission for', hostname, '— blocking to prevent IP leak');
-            return blockProxyRequest();
+            return [blockProxyRequest(), null];
         }
 
         log.info('proxy:dbg', 'state=ON host=', hostname,
             '| server.active=', JSON.stringify(storage.server?.active));
 
         const proxyServer = snapshot.appliedProxy;
-        if (!proxyServer) {
+        if (!proxyServer || snapshot.configurationState !== 'applied' || snapshot.failureReason || snapshot.blockingState === 'active') {
             log.warn('proxy', 'No proxy server resolved from storage:', storage.server?.active);
-            return blockProxyRequest();
+            return [blockProxyRequest(), null];
         }
 
         log.info('proxy:dbg', `resolved → http://${proxyServer.host}:${proxyServer.port}`);
@@ -78,40 +79,17 @@ export const handleProxy = async (details) => {
             port: proxyServer.port,
         };
 
-        let token;
-        let tokenErr;
-        try {
-            token = await getProxyScopedToken();
-        } catch (e) {
-            tokenErr = e;
-        }
-
-        // Retry token if momentarily renewing
-        if (!token) {
-            for (let i = 0; i < 3 && !token; i++) {
-                await new Promise(r => setTimeout(r, 300));
-                try { token = await getProxyScopedToken(); } catch { /* retry */ }
-            }
-        }
-
-        if (!token) {
-            log.warn('proxy', 'No access token for', hostname, '— blocking to prevent IP leak', tokenErr?.message || '');
-            return blockProxyRequest();
+        if (!await ensureValidAccessToken()) {
+            return [blockProxyRequest(), null];
         }
 
         log.info('proxy:dbg', 'token OK, routing', proxyServer.scheme?.toUpperCase() || 'HTTP', 'CONNECT', hostname, '->', `${proxyServer.host}:${proxyServer.port}`);
 
-        // username/password → Proxy-Authorization: Basic (for Firefox & Chrome onAuthRequired)
-        proxyInfo.username = 'midorivpn';
-        proxyInfo.password = token;
-        // proxyAuthorizationHeader → Firefox 128+ custom header value
-        proxyInfo.proxyAuthorizationHeader = `Bearer ${token}`;
-
         log.info('proxy', 'route', proxyServer.scheme?.toUpperCase() || 'HTTP', 'CONNECT', hostname, '->', `${proxyServer.host}:${proxyServer.port}`);
-        return proxyInfo;
+        return [proxyInfo, null];
     } catch (e) {
         log.error('proxy', 'handleProxy error:', e);
-        return blockProxyRequest();
+        return [blockProxyRequest(), null];
     }
 };
 
@@ -134,7 +112,9 @@ export const debugProxyState = async () => {
 
 // ── Dual Engine Enable / Disable (Chromium + Firefox) ────────────────────────
 const proxySettingsCall = (method, details) => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('Proxy settings timed out')), 8000);
     chrome.proxy.settings[method](details, (result) => {
+        clearTimeout(timeout);
         if (chrome.runtime.lastError) {
             reject(new Error(chrome.runtime.lastError.message));
         } else {
@@ -145,8 +125,12 @@ const proxySettingsCall = (method, details) => new Promise((resolve, reject) => 
 
 export const isProxyConfigurationApplied = async (proxy) => {
     if (isFirefox) {
-        return browser.proxy?.onRequest?.hasListener(handleProxy) === true;
+        if (browser.proxy?.onRequest?.hasListener(handleProxy) !== true) return false;
+        const settings = await browser.proxy.settings.get({});
+        return !['not_controllable', 'controlled_by_other_extensions'].includes(settings.levelOfControl) &&
+            ['none', 'system'].includes(settings.value?.proxyType);
     }
+    if (chrome.webRequest?.onAuthRequired?.hasListeners?.() !== true) return false;
     if (!chrome.proxy?.settings?.get) return false;
     const settings = await proxySettingsCall('get', { incognito: false });
     const actual = settings?.value?.rules?.singleProxy;
@@ -154,7 +138,7 @@ export const isProxyConfigurationApplied = async (proxy) => {
     return settings?.levelOfControl === 'controlled_by_this_extension' &&
         settings?.value?.mode === 'fixed_servers' &&
         actual?.scheme === proxy.scheme && actual?.host === proxy.host && actual?.port === proxy.port &&
-        Array.isArray(bypass) && JSON.stringify([...bypass].sort()) === JSON.stringify([...bypassDomains].sort());
+        Array.isArray(bypass) && JSON.stringify([...bypass].sort()) === JSON.stringify([...chromiumBypassList].sort());
 };
 
 export const enableProxy = async (proxy) => {
@@ -174,7 +158,7 @@ export const enableProxy = async (proxy) => {
                     host: proxy.host,
                     port: proxy.port,
                 },
-                bypassList: bypassDomains,
+                bypassList: chromiumBypassList,
             },
         };
         await proxySettingsCall('set', { value: config, scope: 'regular' });
@@ -188,7 +172,7 @@ export const disableProxy = async () => {
         if (!chrome.proxy?.settings?.clear || !chrome.proxy.settings.get) return false;
         await proxySettingsCall('clear', { scope: 'regular' });
         const settings = await proxySettingsCall('get', { incognito: false });
-        return settings?.levelOfControl !== 'controlled_by_this_extension';
+        return ['controllable_by_this_extension', 'controlled_by_other_extensions', 'not_controllable'].includes(settings?.levelOfControl);
     }
     return true;
 };

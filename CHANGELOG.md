@@ -4,6 +4,10 @@
 
 ### Features & Enhancements
 
+- Handle proxy 407 authentication with browser-specific asynchronous adapters, endpoint checks, bounded retries and timeouts.
+- Keep connection intent and persist browser request blocking across session, permission and configuration failures. Recover the requested route on background startup and track expiry without requiring a refresh token.
+- Complete background ownership of proxy settings and logout, verify Chromium changes and release, and generate browser-specific background manifests. Add real local proxy integration tests for Firefox and Chromium.
+
 - Separate connection intent, applied proxy configuration, and fresh exit evidence in a versioned background snapshot; migrate the former toggle without assuming verified protection.
 - Keep popup, badge, and minimal Midori Privacy status consistent. Applying a proxy remains unverified until a trusted exit probe is implemented. Preserve intent and invalidate verification on failures, restart, and route changes.
 - Distinguish Midori's integrated Privacy blocker from the former extension bridge retained for compatibility.

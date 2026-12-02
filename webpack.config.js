@@ -69,6 +69,12 @@ function manifestMerge(fileMain, fileBrowser) {
   if (manifest.background && Array.isArray(manifest.background.scripts)) {
     manifest.background.scripts = Array.from(new Set(manifest.background.scripts));
   }
+  if (browser === 'chrome') {
+    delete manifest.background.scripts;
+    delete manifest.browser_specific_settings;
+  } else {
+    delete manifest.background.service_worker;
+  }
 
   // All MidoriVPN permissions are required at install time. Promote anything
   // that may still live under optional_* into the required sets so the browser
@@ -176,7 +182,7 @@ const config = {
       patterns: [
         {
           from: path.join(__dirname, 'manifest', 'main.json'),
-          to: path.join(__dirname, 'dist', 'manifest.json'),
+          to: 'manifest.json',
           force: true,
           transform(_path, _content) {
             return Buffer.from(
@@ -189,11 +195,11 @@ const config = {
         },
         {
           from: path.join(__dirname, 'compressed-assets'),
-          to: path.join(__dirname, 'dist', 'icons')
+          to: 'icons'
         },
         {
           from: path.join(__dirname, 'public', 'brand'),
-          to: path.join(__dirname, 'dist', 'brand')
+          to: 'brand'
         }
       ]
     }),

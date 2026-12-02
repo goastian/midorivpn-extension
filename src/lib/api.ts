@@ -162,6 +162,7 @@ async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?
 }
 
 async function clearTokens(): Promise<void> {
+    invalidateProxyTokenCache();
     await storageRemove(['access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc', 'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey']);
 }
 
@@ -220,6 +221,7 @@ async function tryRefreshToken(): Promise<string> {
         form.set('refresh_token', refresh_token);
 
         const directRes = await fetch('https://accounts.astian.org/application/o/token/', {
+            signal: AbortSignal.timeout(10000),
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: form.toString(),
@@ -245,6 +247,7 @@ async function tryRefreshToken(): Promise<string> {
     let res: Response;
     try {
         res = await fetch(`${API_URL}/api/v1/auth/refresh`, {
+            signal: AbortSignal.timeout(10000),
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ refresh_token }),
@@ -374,7 +377,7 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
         headers['Authorization'] = `Bearer ${access_token}`;
     }
 
-    const res = await fetch(`${API_URL}${path}`, { ...options, headers });
+    const res = await fetch(`${API_URL}${path}`, { ...options, headers, signal: options.signal || AbortSignal.timeout(15000) });
 
     if (res.status === 401 && !_isRetry) {
         try {
@@ -541,7 +544,17 @@ export interface ProxyCredentialsResponse {
 let cachedProxyToken: string | null = null;
 let proxyTokenExpiresAt = 0;
 
+export function invalidateProxyTokenCache(): void {
+    cachedProxyToken = null;
+    proxyTokenExpiresAt = 0;
+}
+
 export async function getProxyScopedToken(): Promise<string | null> {
+    const accessToken = await ensureValidAccessToken();
+    if (!accessToken) {
+        invalidateProxyTokenCache();
+        return null;
+    }
     const now = Date.now();
     // Cache and reuse if more than 2 minutes of validity remain
     if (cachedProxyToken && proxyTokenExpiresAt > now + 2 * 60 * 1000) {
@@ -561,7 +574,7 @@ export async function getProxyScopedToken(): Promise<string | null> {
         log.warn('api', 'failed to fetch scoped proxy token, falling back to access token', e);
     }
 
-    return ensureValidAccessToken();
+    return accessToken;
 }
 
 export {

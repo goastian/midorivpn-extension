@@ -60,6 +60,7 @@
 <script>
 import Auth from '../utils/authentification.ts';
 import log from '../utils/logger.js';
+import useNotificationStore from '../stores/useNotificationStore.js';
 
 export default {
     data() {
@@ -124,9 +125,15 @@ export default {
             });
         },
 
-        logout() {
+        async logout() {
             const auth = new Auth();
-            auth.logout();
+            try {
+                await auth.logout();
+            } catch (error) {
+                log.error('options', 'Sign out failed:', error);
+                useNotificationStore().add({ type: 'error', title: 'Could not sign out', description: error.message });
+                this.show = false;
+            }
         }
     }
 }

@@ -1,7 +1,7 @@
 import browser from 'webextension-polyfill';
 import badge from '../utils/badge.js';
 import { handleProxy, debugProxyState } from '../utils/proxy';
-import { ensureValidAccessToken, refreshAccessToken, getRefreshAlarmTimestamp, getNextRefreshAttemptTimestamp, clearTokens } from '../lib/api';
+import { ensureValidAccessToken, refreshAccessToken, getRefreshAlarmTimestamp, getNextRefreshAttemptTimestamp, clearTokens, getProxyScopedToken, invalidateProxyTokenCache } from '../lib/api';
 import serverManager from '../service/servers.js';
 import user from '../service/User.js';
 import Token from '../utils/token.ts';
@@ -17,6 +17,8 @@ import {
   invalidateConnection, checkAppliedConnection,
 } from './connection.js';
 import { createConnectionSnapshot } from '../utils/connection-state';
+import { createProxyAuthHandler, registerProxyAuthentication } from './proxy-auth';
+import { isFirefox } from '../utils/vars';
 
 // Expose debug helper on globalThis so it can be called from the background
 // inspector console: await debugProxy()
@@ -26,21 +28,14 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 const TOKEN_REFRESH_ALARM = 'auth-token-refresh';
+const SESSION_EXPIRY_ALARM = 'auth-session-expiry';
 const VERIFICATION_EXPIRY_ALARM = 'connection-verification-expiry';
 let connectionReady;
-// Throttle how often we force a token refresh in response to a 407 so a burst
-// of rejections does not hammer Authentik.
-const PROXY_REFRESH_MIN_INTERVAL_MS = 15 * 1000;
-let lastProxyTriggeredRefresh = 0;
 
 async function markSessionExpired() {
+  await invalidateConnection('auth_required');
   try {
     await clearTokens();
-  } catch (_) {
-    // ignore
-  }
-  try {
-    await invalidateConnection('auth_required');
   } catch (_) {
     // ignore
   }
@@ -69,6 +64,13 @@ async function clearRefreshAlarm() {
 
 async function scheduleTokenRefresh() {
   if (!chrome.alarms?.create) return;
+
+  const { token_expires_at: expiresAt } = await browser.storage.local.get('token_expires_at');
+  if (Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+    chrome.alarms.create(SESSION_EXPIRY_ALARM, { when: expiresAt });
+  } else {
+    await chrome.alarms.clear(SESSION_EXPIRY_ALARM);
+  }
 
   const alarmAt = await getRefreshAlarmTimestamp();
   if (!alarmAt) {
@@ -99,9 +101,16 @@ async function syncTokenSession(forceRefresh = false) {
   await scheduleTokenRefresh();
   if (!token) {
     if (getNextRefreshAttemptTimestamp()) {
+      await invalidateConnection('session_unavailable');
       return null;
     }
     await markSessionExpired();
+  }
+  if (token) {
+    const { store } = await browser.storage.local.get('store');
+    if (store?.desiredState === 'on' && ['auth_required', 'session_unavailable'].includes(store.failureReason)) {
+      await connectBrowser();
+    }
   }
   return token;
 }
@@ -118,6 +127,14 @@ const handlers = {
   disconnectBrowser: async () => {
     await connectionReady;
     return disconnectBrowser();
+  },
+  logout: async () => {
+    await connectionReady;
+    const snapshot = await disconnectBrowser();
+    if (snapshot.failureReason) throw new Error('Could not release browser proxy settings');
+    await clearTokens();
+    await browser.storage.local.remove(['user', 'logged_in_at']);
+    return snapshot;
   },
   getMidoriPrivacyStatus: async () => {
     await connectionReady;
@@ -179,51 +196,16 @@ syncTokenSession().then(() => {
   log.error('boot', 'Failed to initialize token session:', error);
 });
 
-// Listener registration is guarded because `browser.proxy`, `browser.webRequest`
-// and `browser.webNavigation` come from optional_permissions. Until the user
-// grants them via the welcome page, those APIs are `undefined`. Registering
-// blindly at module load would throw a TypeError and kill the background
-// service worker — which would also kill the OAuth callback handler below,
-// making login impossible. Instead, we register lazily and re-register on
-// `permissions.onAdded` so the background keeps working in any state.
-const proxyAuthHandler = async (details) => {
-  if (!details.isProxy) return {};
-  log.warn('auth', '407 from proxy for', details.url, '- refreshing token and retrying');
-
-  try {
-    // Throttle force-refresh so a burst of 407s does not hammer Authentik.
-    const now = Date.now();
-    let token;
-    if (now - lastProxyTriggeredRefresh > PROXY_REFRESH_MIN_INTERVAL_MS) {
-      lastProxyTriggeredRefresh = now;
-      token = await refreshAccessToken();
-      log.info('auth', 'forced refresh after 407 OK, retrying with new token');
-      scheduleTokenRefresh().catch(() => { });
-    } else {
-      // Within the throttle window — reuse whatever we have.
-      token = await ensureValidAccessToken();
-    }
-
-    if (!token) {
-      log.warn('auth', 'no token available after 407, cancelling');
-      await markSessionExpired();
-      return { cancel: true };
-    }
-
-    return {
-      authCredentials: {
-        username: 'midorivpn',
-        password: token,
-      },
-    };
-  } catch (err) {
-    log.warn('auth', 'refresh after 407 failed:', err?.message || err);
-    if (err && err.shouldClear) {
-      await markSessionExpired();
-    }
-    return { cancel: true };
-  }
-};
+const proxyAuthHandler = createProxyAuthHandler({
+  readSnapshot: async () => (await browser.storage.local.get('store')).store,
+  getToken: getProxyScopedToken,
+  refreshToken: async () => {
+    invalidateProxyTokenCache();
+    await refreshAccessToken();
+    scheduleTokenRefresh().catch((error) => log.warn('auth', error));
+  },
+  onFailure: (reason) => reason === 'auth_required' ? markSessionExpired() : invalidateConnection(reason),
+});
 
 const proxyErrorHandler = (error) => {
   log.error('proxy-error', error);
@@ -291,17 +273,12 @@ function registerProxyListeners() {
 function registerWebRequestListeners() {
   if (webRequestListenersRegistered) return;
   try {
-    const webReq = (typeof browser !== 'undefined' && browser?.webRequest) || (typeof chrome !== 'undefined' && chrome?.webRequest);
+    const webReq = isFirefox ? browser.webRequest : chrome.webRequest;
     if (!webReq?.onAuthRequired?.addListener) {
       log.warn('boot', 'webRequest.onAuthRequired unavailable — skipping onAuthRequired registration');
       return;
     }
-    webReq.onAuthRequired.addListener(
-      proxyAuthHandler,
-      { urls: ['<all_urls>'] },
-      ['blocking']
-    );
-    webRequestListenersRegistered = true;
+    webRequestListenersRegistered = registerProxyAuthentication(webReq, isFirefox, proxyAuthHandler);
     log.info('boot', 'webRequest.onAuthRequired registered for Chromium/Firefox');
   } catch (err) {
     log.warn('boot', 'failed to register webRequest listener:', err?.message || err);
@@ -370,8 +347,10 @@ connectionReady.then((snapshot) => badge(snapshot)).catch((error) => {
 });
 
 if (chrome.proxy?.settings?.onChange?.addListener) {
-  chrome.proxy.settings.onChange.addListener(() => {
-    checkAppliedConnection().catch((error) => log.warn('connection', error));
+  chrome.proxy.settings.onChange.addListener((settings) => {
+    const operation = ['not_controllable', 'controlled_by_other_extensions'].includes(settings?.levelOfControl)
+      ? invalidateConnection('proxy_conflict') : checkAppliedConnection();
+    operation.catch((error) => log.warn('connection', error));
   });
 }
 
@@ -382,6 +361,9 @@ if (chrome.permissions?.onAdded?.addListener) {
   chrome.permissions.onAdded.addListener(() => {
     log.info('boot', 'permissions added — registering missing listeners');
     registerAllListeners();
+    browser.storage.local.get('store').then(({ store }) => {
+      if (store?.desiredState === 'on' && ['missing_permissions', 'blocking_unavailable'].includes(store.failureReason)) return connectBrowser();
+    }).catch((error) => log.warn('permissions', error));
   });
 }
 
@@ -419,10 +401,13 @@ if (chrome.runtime?.onInstalled) {
 
 if (chrome.permissions?.onRemoved) {
   chrome.permissions.onRemoved.addListener((removed) => {
-    const requiredApis = ['proxy', 'tabs', 'webRequest', 'webNavigation', 'webRequestBlocking', 'webRequestAuthProvider'];
+    const requiredApis = ['proxy', 'tabs', 'webRequest', 'webNavigation', 'webRequestBlocking', 'webRequestAuthProvider', 'declarativeNetRequest'];
     if (!removed?.origins?.some((origin) => origin === '<all_urls>' || origin === '*://*/*') &&
         !removed?.permissions?.some((permission) => requiredApis.includes(permission))) return;
     log.warn('permissions', 'Required permission removed; invalidating connection verification');
+    proxyListenersRegistered = false;
+    webRequestListenersRegistered = false;
+    webNavigationListenerRegistered = false;
     markMissingVpnPermissions().catch((error) => {
       log.warn('permissions', 'Failed to handle removed VPN permission:', error?.message || error);
     });
@@ -431,6 +416,10 @@ if (chrome.permissions?.onRemoved) {
 
 if (chrome.alarms?.onAlarm) {
   chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === SESSION_EXPIRY_ALARM) {
+      syncTokenSession().catch((error) => log.warn('auth', error));
+      return;
+    }
     if (alarm.name === VERIFICATION_EXPIRY_ALARM) {
       invalidateConnection().catch((error) => log.warn('connection', error));
       return;
@@ -457,10 +446,9 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
   if (changes.server) {
     checkAppliedConnection().catch((error) => log.warn('connection', error));
   }
-  if (!changes.access_token && !changes.refresh_token && !changes.token_expires_at) return;
-
-  scheduleTokenRefresh().catch((error) => {
-    log.error('alarm', 'Failed to reschedule token refresh:', error);
+  if (!changes.access_token && !changes.access_token_enc && !changes.refresh_token && !changes.refresh_token_enc && !changes.token_expires_at) return;
+  syncTokenSession().catch((error) => {
+    log.error('auth', 'Failed to sync changed token session:', error);
   });
 
 });

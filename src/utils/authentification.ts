@@ -141,7 +141,7 @@ class Auth {
     if (typeof chrome !== 'undefined' && chrome.storage?.local?.clear) {
       await chrome.storage.local.clear();
     }
-    disableBadge();
+    await disableBadge();
     if (typeof window !== 'undefined' && window.close) {
       window.close();
     }

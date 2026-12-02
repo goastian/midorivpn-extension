@@ -63,8 +63,12 @@ class Marionette:
             actor.executeScript(`
                 const page = document.querySelector('.home-container, .main-container');
                 if (!page || document.querySelector('.screen-enter-active, .screen-leave-active')) return null;
+                const status = document.querySelector('.status-pill')?.textContent.trim();
+                if (status === 'Checking status…') return null;
                 return { text: page.innerText, width: document.body.clientWidth,
-                    height: document.body.clientHeight, overflow: document.body.scrollWidth > document.body.clientWidth };
+                    height: document.body.clientHeight, overflow: document.body.scrollWidth > document.body.clientWidth,
+                    status, verified: !!document.querySelector('.container-control.connected'),
+                    requested: document.querySelector('.btn-control')?.getAttribute('aria-pressed') === 'true' };
             `, [], {}).then(done, error => done({ error: error.message }));
         '''
         result = self.command('WebDriver:ExecuteAsyncScript', {'script': script, 'args': [], 'newSandbox': False})
@@ -123,6 +127,12 @@ def check_popup(client, extension_id, state, output, display_id):
     assert 559 <= panel['height'] <= 561, f"Unexpected popup height: {panel}"
     assert not content['overflow'], content
     assert ('Virtual location' if state.startswith('signed-in') else 'Continue with Astian') in content['text'], content
+    if state.startswith('signed-in'):
+        verified = state.startswith('signed-in-verified')
+        unverified = any(label in state for label in ['configured', 'expired', 'legacy'])
+        assert content['verified'] == verified, content
+        assert content['status'] == ('Exit verified' if verified else 'Not verified' if unverified else 'Not connected'), content
+        assert content['requested'] == (verified or unverified), content
     client.script("[...document.querySelectorAll('panel')].filter(panel => panel.state === 'open').forEach(panel => panel.hidePopup());")
 
 
@@ -166,7 +176,7 @@ def main():
                 env = {**os.environ, 'DISPLAY': f':{display_id}', 'MOZ_ENABLE_WAYLAND': '0', 'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS': '1'}
                 browser = subprocess.Popen([args.binary, '--no-remote', '--profile', str(profile), '--marionette', '--remote-allow-system-access', 'about:blank'], env=env, stdout=log, stderr=log)
                 client = Marionette(port, browser)
-                for state in ['signed-out', 'signed-in']:
+                for state in ['signed-out', 'signed-in', 'signed-in-legacy', 'signed-in-configured', 'signed-in-verified', 'signed-in-expired']:
                     extension = work / state
                     shutil.copytree(args.source, extension)
                     manifest = json.loads((extension / 'manifest.json').read_text())
@@ -177,18 +187,37 @@ def main():
                     manifest['host_permissions'] = []
                     manifest['browser_specific_settings']['gecko']['id'] = extension_id
                     (extension / 'manifest.json').write_text(json.dumps(manifest))
-                    fixture = '''
+                    configured = state not in ['signed-out', 'signed-in']
+                    now = int(time.time() * 1000)
+                    snapshot = {
+                        'schemaVersion': 1, 'desiredState': 'on' if configured else 'off',
+                        'configurationState': 'applied' if configured else 'not_applied',
+                        'effectiveServerId': 'test-es' if configured else None,
+                        'appliedProxy': {'host': '192.0.2.10', 'port': 443, 'scheme': 'https'} if configured else None,
+                        'configurationId': 'fixture-application' if configured else None,
+                        'appliedAt': now - 5000 if configured else None,
+                        'verification': {
+                            'status': 'verified' if state in ['signed-in-verified', 'signed-in-expired'] else 'unverified',
+                            'configurationId': 'fixture-application', 'checkedAt': now - 4000,
+                            'expiresAt': now - 1000 if state == 'signed-in-expired' else now + 45000,
+                        },
+                        'failureReason': None, 'updatedAt': now,
+                    }
+                    if state == 'signed-in-legacy':
+                        snapshot = {'state': True}
+                    fixture = f'const snapshot = {json.dumps(snapshot)};' + '''
                     const server = { id: 'test-es', name: 'Madrid · España', country_code: 'ES', endpoint: '192.0.2.10:443', proxy_port: 443, supports_proxy: true };
-                    browser.runtime.onMessage.addListener(message => Promise.resolve({ success: true, data: message.type === 'loadUser' ? { name: 'Popup test' } : { servers: [server] } }));
+                    browser.runtime.onMessage.addListener(message => Promise.resolve({ success: true,
+                        data: message.type === 'getConnectionSnapshot' ? snapshot : message.type === 'loadUser' ? { name: 'Popup test' } : { servers: [server] } }));
                     '''
-                    if state == 'signed-in':
-                        fixture += "browser.storage.local.set({ access_token: 'test-ui-only', token_expires_at: Date.now() + 86400000, store: { state: false } });"
+                    if state.startswith('signed-in'):
+                        fixture += "browser.storage.local.set({ access_token: 'test-ui-only', token_expires_at: Date.now() + 86400000, store: snapshot });"
                     (extension / 'popup-fixture.js').write_text(fixture)
                     client.command('Addon:Install', {'path': str(extension), 'temporary': True})
                     check_popup(client, extension_id, state, args.output, display_id)
                     check_popup(client, extension_id, f'{state}-reopened', args.output, display_id)
                     client.command('Addon:Uninstall', {'id': extension_id})
-                print('PASS: native toolbar popup stayed at 360 × 560 before and after sign in.', flush=True)
+                print('PASS: native popup stayed at 360 × 560 and distinguished intent, configuration, fresh proof, and expired proof.', flush=True)
             except Exception:
                 if display_id and shutil.which('import'):
                     subprocess.run(['import', '-display', f':{display_id}', '-window', 'root', str(args.output / 'failure.png')], timeout=10, check=False)

@@ -12,6 +12,11 @@ import {
   getMidoriPrivacyStatus,
   isTrustedMidoriPrivacyRequest,
 } from '../utils/privacy-status.ts';
+import {
+  initializeConnection, connectBrowser, disconnectBrowser,
+  invalidateConnection, checkAppliedConnection,
+} from './connection.js';
+import { createConnectionSnapshot } from '../utils/connection-state';
 
 // Expose debug helper on globalThis so it can be called from the background
 // inspector console: await debugProxy()
@@ -21,6 +26,8 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 const TOKEN_REFRESH_ALARM = 'auth-token-refresh';
+const VERIFICATION_EXPIRY_ALARM = 'connection-verification-expiry';
+let connectionReady;
 // Throttle how often we force a token refresh in response to a 407 so a burst
 // of rejections does not hammer Authentik.
 const PROXY_REFRESH_MIN_INTERVAL_MS = 15 * 1000;
@@ -33,58 +40,25 @@ async function markSessionExpired() {
     // ignore
   }
   try {
-    // Flip the user-facing "connected" toggle off so handleProxy routes direct
-    // and the popup no longer lies about being connected.
-    const { store } = await new Promise((resolve) =>
-      chrome.storage.local.get(['store'], resolve)
-    );
-    if (store?.state) {
-      await chrome.storage.local.set({ store: { ...store, state: false } });
-    }
-  } catch (_) {
-    // ignore
-  }
-  try {
-    if (chrome.action?.setBadgeText) {
-      chrome.action.setBadgeText({ text: '!' });
-      chrome.action.setBadgeBackgroundColor({ color: '#E67B7B' });
-    }
+    await invalidateConnection('auth_required');
   } catch (_) {
     // ignore
   }
 }
 
-async function turnOffVpnForMissingPermissions() {
+async function markMissingVpnPermissions() {
   try {
-    const { store } = await new Promise((resolve) =>
-      chrome.storage.local.get(['store'], resolve)
-    );
-    if (store?.state) {
-      await chrome.storage.local.set({ store: { ...store, state: false } });
-    }
-  } catch (_) {
-    // ignore
-  }
-  try {
-    if (chrome.action?.setBadgeText) {
-      chrome.action.setBadgeText({ text: '!' });
-      chrome.action.setBadgeBackgroundColor({ color: '#E67B7B' });
-    }
+    await invalidateConnection('missing_permissions');
   } catch (_) {
     // ignore
   }
 }
 
 async function ensureRequiredVpnPermissions() {
-  // All MidoriVPN permissions are declared as required in manifest.json, so
-  // the browser grants them at install time. If the user later revokes one,
-  // this guard flips the VPN switch off so traffic does not silently leak.
-  // We no longer open a welcome/permissions tab: the user must re-enable the
-  // permission from the browser's add-on manager.
   const granted = await hasRequiredVpnPermissions();
   if (granted) return true;
 
-  await turnOffVpnForMissingPermissions();
+  await markMissingVpnPermissions();
   return false;
 }
 
@@ -123,9 +97,6 @@ async function scheduleTokenRefresh() {
 async function syncTokenSession(forceRefresh = false) {
   const token = await ensureValidAccessToken(forceRefresh);
   await scheduleTokenRefresh();
-  // If we have no access token left (refresh failed definitively) but the
-  // user still thinks they are connected, flip the VPN off so traffic stops
-  // silently leaking through "direct" and the popup shows the real state.
   if (!token) {
     if (getNextRefreshAttemptTimestamp()) {
       return null;
@@ -136,6 +107,22 @@ async function syncTokenSession(forceRefresh = false) {
 }
 
 const handlers = {
+  getConnectionSnapshot: async () => {
+    await connectionReady;
+    return checkAppliedConnection();
+  },
+  connectBrowser: async () => {
+    await connectionReady;
+    return connectBrowser();
+  },
+  disconnectBrowser: async () => {
+    await connectionReady;
+    return disconnectBrowser();
+  },
+  getMidoriPrivacyStatus: async () => {
+    await connectionReady;
+    return getMidoriPrivacyStatus({ store: await checkAppliedConnection() });
+  },
   loadServers: async () => {
     log.diag('background', 'handler:loadServers:start');
     const result = await serverManager.loadServers();
@@ -181,7 +168,7 @@ const handlers = {
   },
 };
 
-badge();
+badge({ ...createConnectionSnapshot(), configurationState: 'unknown' }).catch((error) => log.warn('badge', error));
 
 log.info('boot', 'background loaded, initializing token session');
 ensureRequiredVpnPermissions().catch((error) => {
@@ -240,6 +227,7 @@ const proxyAuthHandler = async (details) => {
 
 const proxyErrorHandler = (error) => {
   log.error('proxy-error', error);
+  invalidateConnection('proxy_error').catch((failure) => log.warn('connection', failure));
 };
 
 const processingCallbacks = new Set();
@@ -376,6 +364,16 @@ function registerAllListeners() {
 }
 
 registerAllListeners();
+connectionReady = initializeConnection();
+connectionReady.then((snapshot) => badge(snapshot)).catch((error) => {
+  log.error('connection', 'Failed to initialize connection status:', error);
+});
+
+if (chrome.proxy?.settings?.onChange?.addListener) {
+  chrome.proxy.settings.onChange.addListener(() => {
+    checkAppliedConnection().catch((error) => log.warn('connection', error));
+  });
+}
 
 // Re-register when the user grants the optional permissions via the welcome
 // page. Firefox/Chrome fire `permissions.onAdded` after a successful
@@ -421,9 +419,11 @@ if (chrome.runtime?.onInstalled) {
 
 if (chrome.permissions?.onRemoved) {
   chrome.permissions.onRemoved.addListener((removed) => {
-    if (!removed?.origins?.includes('<all_urls>')) return;
-    log.warn('permissions', '<all_urls> permission removed; turning VPN off');
-    turnOffVpnForMissingPermissions().catch((error) => {
+    const requiredApis = ['proxy', 'tabs', 'webRequest', 'webNavigation', 'webRequestBlocking', 'webRequestAuthProvider'];
+    if (!removed?.origins?.some((origin) => origin === '<all_urls>' || origin === '*://*/*') &&
+        !removed?.permissions?.some((permission) => requiredApis.includes(permission))) return;
+    log.warn('permissions', 'Required permission removed; invalidating connection verification');
+    markMissingVpnPermissions().catch((error) => {
       log.warn('permissions', 'Failed to handle removed VPN permission:', error?.message || error);
     });
   });
@@ -431,6 +431,10 @@ if (chrome.permissions?.onRemoved) {
 
 if (chrome.alarms?.onAlarm) {
   chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === VERIFICATION_EXPIRY_ALARM) {
+      invalidateConnection().catch((error) => log.warn('connection', error));
+      return;
+    }
     if (alarm.name !== TOKEN_REFRESH_ALARM) return;
     log.info('alarm', 'token refresh alarm fired');
     syncTokenSession(true).catch((error) => {
@@ -441,6 +445,18 @@ if (chrome.alarms?.onAlarm) {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
+  if (changes.store) {
+    badge(changes.store.newValue).catch((error) => log.warn('badge', error));
+    const expiresAt = changes.store.newValue?.verification?.expiresAt;
+    if (expiresAt > Date.now()) {
+      chrome.alarms?.create(VERIFICATION_EXPIRY_ALARM, { when: expiresAt });
+    } else {
+      chrome.alarms?.clear(VERIFICATION_EXPIRY_ALARM);
+    }
+  }
+  if (changes.server) {
+    checkAppliedConnection().catch((error) => log.warn('connection', error));
+  }
   if (!changes.access_token && !changes.refresh_token && !changes.token_expires_at) return;
 
   scheduleTokenRefresh().catch((error) => {
@@ -472,12 +488,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true;
 });
 
-// Read-only bridge for Midori Privacy. Only the known blocker identities can
-// query this minimal state; server selection, tokens and routing details never
-// leave MidoriVPN.
+// Compatibility with the former Midori Privacy extension. The built-in desktop
+// blocker is a browser component, not one of these legacy extension identities.
 browser.runtime.onMessageExternal.addListener(async (msg, sender) => {
   if (!isTrustedMidoriPrivacyRequest(msg, sender)) return undefined;
 
-  const storage = await browser.storage.local.get(['store']);
-  return getMidoriPrivacyStatus(storage);
+  await connectionReady;
+  return getMidoriPrivacyStatus({ store: await checkAppliedConnection() });
 });

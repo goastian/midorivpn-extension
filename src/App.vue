@@ -51,7 +51,7 @@ export default {
   mounted() {
     if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       this._storageListener = (changes, area) => {
-        if (area === 'local' && (changes.access_token || changes.store || changes.logged_in_at)) {
+        if (area === 'local' && (changes.access_token || changes.logged_in_at)) {
           this.checkAuth();
         }
       };

@@ -1,5 +1,5 @@
 <template>
-    <div class="container-control" :class="{ connected: storage.state, busy: connecting }">
+    <div class="container-control" :class="{ connected: presentation.verified, requested: desiredOn, busy: connecting }">
         <div class="connection-copy" role="status" aria-live="polite" aria-atomic="true">
             <div class="status-pill row items-center justify-center ga-xs">
                 <span class="status-dot" aria-hidden="true"></span>
@@ -14,10 +14,10 @@
             <div class="control-socket">
                 <button
                     class="btn-control row items-center justify-center"
-                    :disabled="connecting"
+                    :disabled="connecting || !storage.loaded"
                     :aria-busy="connecting"
-                    :aria-label="storage.state ? 'Disconnect' : 'Connect'"
-                    :aria-pressed="storage.state"
+                    :aria-label="desiredOn ? 'Disconnect' : 'Connect'"
+                    :aria-pressed="desiredOn"
                     @click="enableproxy"
                 >
                     <svg v-if="connecting" class="spinner" width="32" height="32" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -30,7 +30,7 @@
                 </button>
             </div>
         </div>
-        <span class="control-hint">{{ connecting ? 'Please wait' : (storage.state ? 'Click to disconnect' : 'Click to connect') }}</span>
+        <span class="control-hint">{{ connecting ? 'Please wait' : (desiredOn ? 'Click to disconnect' : 'Click to connect') }}</span>
         <Transition name="popover">
             <p v-if="permissionError" class="permission-error" role="alert">{{ permissionError }}</p>
         </Transition>
@@ -39,8 +39,7 @@
 
 <script>
 import useStore from '../stores/useStore';
-import { enableBadge, disableBadge } from '../utils/badge';
-import { disableProxy, enableProxy, validateProxyReady } from '../utils/proxy';
+import { getConnectionPresentation } from '../utils/connection-state';
 import { requestRequiredVpnPermissions } from '../utils/permissions';
 
 export default {
@@ -48,63 +47,77 @@ export default {
         return {
             storage: useStore(),
             permissionError: '',
-            connecting: false,
+            requestPending: false,
+            now: Date.now(),
         }
     },
 
     computed: {
+        desiredOn() {
+            return this.storage.snapshot.desiredState === 'on';
+        },
+        presentation() {
+            return getConnectionPresentation(this.storage.snapshot, this.now);
+        },
+        connecting() {
+            return this.requestPending || this.presentation.busy;
+        },
         statusLabel() {
-            if (this.connecting) return this.storage.state ? 'Disconnecting…' : 'Connecting…';
-            return this.storage.state ? 'Connected' : 'Not connected';
+            return this.storage.loaded ? this.presentation.label : 'Checking status…';
         },
         statusHeading() {
-            if (this.connecting) return 'One moment…';
-            return this.storage.state ? "You're connected." : 'Ready when you are.';
+            return this.storage.loaded ? this.presentation.heading : 'One moment…';
         },
         statusDescription() {
-            if (this.connecting) return 'Updating your browser connection.';
-            return this.storage.state ? 'Browser traffic uses your selected location.' : 'Choose a location and connect your browser.';
+            return this.storage.loaded ? this.presentation.description : 'Reading your browser connection status.';
         },
     },
 
+    watch: {
+        'storage.snapshot'() {
+            this.now = Date.now();
+            this.scheduleVerificationExpiry();
+        },
+    },
+
+    created() {
+        this._storageListener = (changes, areaName) => {
+            if (areaName === 'local' && changes.store) this.storage.applySnapshot(changes.store.newValue);
+        };
+        chrome.storage.onChanged.addListener(this._storageListener);
+        this.storage.refresh().catch((error) => { this.permissionError = error.message; });
+    },
+
+    beforeUnmount() {
+        chrome.storage.onChanged.removeListener(this._storageListener);
+        clearTimeout(this._verificationTimer);
+    },
+
     methods: {
+        scheduleVerificationExpiry() {
+            clearTimeout(this._verificationTimer);
+            const expiresAt = this.storage.snapshot.verification.expiresAt;
+            if (expiresAt > Date.now()) {
+                this._verificationTimer = setTimeout(() => { this.now = Date.now(); }, expiresAt - Date.now());
+            }
+        },
         async enableproxy() {
             if (this.connecting) return;
             this.permissionError = '';
-            this.connecting = true;
+            this.requestPending = true;
             try {
-                if (!this.storage.state) {
-                    let ready = await validateProxyReady();
-                    if (!ready.ok && ready.error === 'Missing browser permissions') {
-                        const granted = await requestRequiredVpnPermissions();
-                        if (granted) {
-                            ready = await validateProxyReady();
-                        }
-                    }
-                    if (!ready.ok) {
-                        this.permissionError = ready.error || 'VPN proxy is not ready';
+                const desiredState = this.desiredOn ? 'off' : 'on';
+                if (desiredState === 'on' && this.storage.snapshot.failureReason === 'missing_permissions') {
+                    if (!await requestRequiredVpnPermissions()) {
+                        this.permissionError = 'Missing browser permissions';
                         return;
                     }
-                    const result = await enableProxy();
-                    if (result) {
-                        await this.storage.changeState();
-                        enableBadge();
-                    } else {
-                        this.permissionError = 'Could not connect. Please try again.';
-                    }
-                } else {
-                    const result = await disableProxy();
-                    if (result) {
-                        await this.storage.changeState();
-                        disableBadge();
-                    } else {
-                        this.permissionError = 'Could not disconnect. Please try again.';
-                    }
                 }
+                await this.storage.setDesiredState(desiredState);
             } catch (err) {
                 this.permissionError = err?.message || 'Connection error';
             } finally {
-                this.connecting = false;
+                this.requestPending = false;
             }
         },
     }

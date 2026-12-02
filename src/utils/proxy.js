@@ -2,6 +2,9 @@ import { ensureValidAccessToken, getProxyScopedToken } from '../lib/api';
 import log from './logger.js';
 import { hasRequiredVpnPermissions } from './permissions.js';
 import { resolveProxyServer, buildBypassDomains } from './proxy-routing';
+import browser from 'webextension-polyfill';
+import { isFirefox } from './vars.js';
+import { normalizeConnectionSnapshot } from './connection-state';
 
 const bypassDomains = buildBypassDomains({
     apiUrl: process.env.API_URL || '',
@@ -45,7 +48,8 @@ export const handleProxy = async (details) => {
 
         const storage = await getLocalStorage(['store', 'server']);
 
-        if (!storage.store?.state) {
+        const snapshot = normalizeConnectionSnapshot(storage.store);
+        if (snapshot.desiredState === 'off') {
             log.info('proxy', 'VPN toggle OFF, direct ->', hostname);
             return { type: 'direct' };
         }
@@ -59,7 +63,7 @@ export const handleProxy = async (details) => {
         log.info('proxy:dbg', 'state=ON host=', hostname,
             '| server.active=', JSON.stringify(storage.server?.active));
 
-        const proxyServer = resolveProxyServer(storage.server?.active);
+        const proxyServer = snapshot.appliedProxy;
         if (!proxyServer) {
             log.warn('proxy', 'No proxy server resolved from storage:', storage.server?.active);
             return blockProxyRequest();
@@ -117,54 +121,74 @@ export const debugProxyState = async () => {
     const active = storage.server?.active;
     const proxyServer = resolveProxyServer(active);
     const report = {
-        vpnToggle: storage.store?.state ?? false,
+        connection: normalizeConnectionSnapshot(storage.store),
         serverActive: active ?? null,
         resolvedProxy: proxyServer ?? null,
         hasAccessToken: !!(storage.access_token),
         hasAllUrlsPermission: await hasRequiredVpnPermissions(),
-        connection: storage.connection ?? null,
+        legacyConnection: storage.connection ?? null,
     };
     log.warn('proxy', 'debug', JSON.stringify(report, null, 2));
     return report;
 };
 
 // ── Dual Engine Enable / Disable (Chromium + Firefox) ────────────────────────
-export const enableProxy = async () => {
-    const result = await validateProxyReady();
-    if (!result.ok) return false;
+const proxySettingsCall = (method, details) => new Promise((resolve, reject) => {
+    chrome.proxy.settings[method](details, (result) => {
+        if (chrome.runtime.lastError) {
+            reject(new Error(chrome.runtime.lastError.message));
+        } else {
+            resolve(result);
+        }
+    });
+});
+
+export const isProxyConfigurationApplied = async (proxy) => {
+    if (isFirefox) {
+        return browser.proxy?.onRequest?.hasListener(handleProxy) === true;
+    }
+    if (!chrome.proxy?.settings?.get) return false;
+    const settings = await proxySettingsCall('get', { incognito: false });
+    const actual = settings?.value?.rules?.singleProxy;
+    const bypass = settings?.value?.rules?.bypassList;
+    return settings?.levelOfControl === 'controlled_by_this_extension' &&
+        settings?.value?.mode === 'fixed_servers' &&
+        actual?.scheme === proxy.scheme && actual?.host === proxy.host && actual?.port === proxy.port &&
+        Array.isArray(bypass) && JSON.stringify([...bypass].sort()) === JSON.stringify([...bypassDomains].sort());
+};
+
+export const enableProxy = async (proxy) => {
+    if (!proxy) {
+        const result = await validateProxyReady();
+        if (!result.ok) return false;
+        proxy = result.proxy;
+    }
 
     // If running in Chromium (chrome.proxy.settings API available)
-    if (typeof chrome !== 'undefined' && chrome?.proxy?.settings?.set) {
+    if (!isFirefox && chrome?.proxy?.settings?.set) {
         const config = {
             mode: 'fixed_servers',
             rules: {
                 singleProxy: {
-                    scheme: result.proxy.scheme || 'http',
-                    host: result.proxy.host,
-                    port: Number(result.proxy.port),
+                    scheme: proxy.scheme,
+                    host: proxy.host,
+                    port: proxy.port,
                 },
                 bypassList: bypassDomains,
             },
         };
-        await new Promise((resolve) => {
-            chrome.proxy.settings.set({ value: config, scope: 'regular' }, () => {
-                log.info('proxy', 'Chromium chrome.proxy.settings configured with', result.proxy.scheme?.toUpperCase() || 'HTTP', 'CONNECT');
-                resolve(true);
-            });
-        });
+        await proxySettingsCall('set', { value: config, scope: 'regular' });
     }
 
-    return true;
+    return isProxyConfigurationApplied(proxy);
 };
 
 export const disableProxy = async () => {
-    if (typeof chrome !== 'undefined' && chrome?.proxy?.settings?.set) {
-        await new Promise((resolve) => {
-            chrome.proxy.settings.set({ value: { mode: 'direct' }, scope: 'regular' }, () => {
-                log.info('proxy', 'Chromium chrome.proxy.settings reset to direct');
-                resolve(true);
-            });
-        });
+    if (!isFirefox) {
+        if (!chrome.proxy?.settings?.clear || !chrome.proxy.settings.get) return false;
+        await proxySettingsCall('clear', { scope: 'regular' });
+        const settings = await proxySettingsCall('get', { incognito: false });
+        return settings?.levelOfControl !== 'controlled_by_this_extension';
     }
     return true;
 };

@@ -60,7 +60,6 @@
 
 <script>
 import useVpnStore from '../stores/useVpnStore.js';
-import badge from '../utils/badge.js';
 import log from '../utils/logger.js';
 
 /** Strips port from an endpoint string ("1.2.3.4:51820" → "1.2.3.4") */
@@ -197,7 +196,6 @@ export default {
             });
             this.vpn.setActive(opt._ref);
             this.closeDropdown();
-            badge();
         },
     },
 };

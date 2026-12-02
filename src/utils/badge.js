@@ -1,24 +1,23 @@
-function badge() {
-    chrome.storage.local.get(['store'], (storage) => {
-        if (storage.store?.state) {
-            enableBadge();
-        } else {
-            disableBadge();
+import browser from 'webextension-polyfill';
+import { getConnectionPresentation } from './connection-state';
+
+let pending = Promise.resolve();
+
+function badge(snapshot) {
+    const update = pending.catch(() => {}).then(async () => {
+        if (!snapshot) {
+            const { store } = await browser.storage.local.get('store');
+            snapshot = store;
         }
-    })
+        const status = getConnectionPresentation(snapshot);
+        await browser.action.setBadgeText({ text: status.badgeText });
+        await browser.action.setBadgeBackgroundColor({ color: status.badgeColor });
+        await browser.action.setTitle({ title: `MidoriVPN — ${status.label}` });
+    });
+    pending = update;
+    return update;
 }
 
-export const enableBadge = async () => {
-    chrome.storage.local.get(['server'], (storage) => {
-        if (storage?.server?.active) {
-            chrome.action.setBadgeText({ text: storage.server.active.country_code || 'ON' });
-        }
-    });
-    chrome.action.setBadgeBackgroundColor({ color: "green" });
-};
-
-export const disableBadge = () => {
-    chrome.action.setBadgeText({ text: "" });
-};
+export const disableBadge = () => badge();
 
 export default badge;

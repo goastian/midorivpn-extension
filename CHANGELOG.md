@@ -3,6 +3,11 @@
 ## [2.0.0] — 2026-08-23
 
 ### Features & Enhancements
+
+- Separate connection intent, applied proxy configuration, and fresh exit evidence in a versioned background snapshot; migrate the former toggle without assuming verified protection.
+- Keep popup, badge, and minimal Midori Privacy status consistent. Applying a proxy remains unverified until a trusted exit probe is implemented. Preserve intent and invalidate verification on failures, restart, and route changes.
+- Distinguish Midori's integrated Privacy blocker from the former extension bridge retained for compatibility.
+
 - **Dependencies**:
   - Update Vue to 3.5.46, Webpack to 5.113.0, ESLint to 10.16.0, Vitest to 4.1.12, and compatible build dependencies; refresh transitive packages.
   - Upgrade webpack-dev-server to 6.1.0 and replace its removed SockJS transport with native WebSockets.

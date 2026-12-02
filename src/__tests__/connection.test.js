@@ -1,0 +1,146 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createConnectionSnapshot, getConnectionStatus } from '../utils/connection-state';
+
+const mocks = vi.hoisted(() => ({
+    data: {},
+    writes: [],
+    enable: vi.fn(), disable: vi.fn(), inspect: vi.fn(), validate: vi.fn(), permissions: vi.fn(),
+}));
+vi.mock('webextension-polyfill', () => ({ default: { storage: { local: {
+    get: async () => structuredClone(mocks.data),
+    set: async (patch) => {
+        mocks.writes.push(structuredClone(patch));
+        Object.assign(mocks.data, structuredClone(patch));
+    },
+} } } }));
+vi.mock('../utils/proxy', () => ({
+    enableProxy: mocks.enable, disableProxy: mocks.disable,
+    isProxyConfigurationApplied: mocks.inspect, validateProxyReady: mocks.validate,
+}));
+vi.mock('../utils/permissions', () => ({ hasRequiredVpnPermissions: mocks.permissions }));
+
+const selected = { id: 'server-1', endpoint: 'proxy.example', proxy_port: 443 };
+const proxy = { host: 'proxy.example', port: 443, scheme: 'https' };
+let controller;
+
+beforeEach(async () => {
+    vi.resetModules();
+    vi.resetAllMocks();
+    mocks.data = { store: createConnectionSnapshot(), server: { active: selected } };
+    mocks.writes = [];
+    mocks.enable.mockResolvedValue(true);
+    mocks.disable.mockResolvedValue(true);
+    mocks.inspect.mockResolvedValue(true);
+    mocks.validate.mockResolvedValue({ ok: true, proxy });
+    mocks.permissions.mockResolvedValue(true);
+    controller = await import('../background/connection');
+});
+
+describe('background connection snapshot', () => {
+    it('migrates an enabled toggle and rechecks configuration without certifying exit', async () => {
+        mocks.data.store = { state: true };
+        const snapshot = await controller.initializeConnection();
+        expect(snapshot).toMatchObject({ desiredState: 'on', configurationState: 'applied', appliedProxy: proxy });
+        expect(snapshot).not.toHaveProperty('state');
+        expect(mocks.inspect).toHaveBeenCalledWith(proxy);
+        expect(getConnectionStatus(snapshot)).toBe('unverified');
+    });
+
+    it('clears persisted verification when the background restarts', async () => {
+        const snapshot = await controller.connectBrowser();
+        mocks.data.store.verification = {
+            status: 'verified', configurationId: snapshot.configurationId,
+            checkedAt: Date.now(), expiresAt: Date.now() + 30_000,
+        };
+        expect(getConnectionStatus(mocks.data.store)).toBe('connected');
+        expect(getConnectionStatus(await controller.initializeConnection())).toBe('unverified');
+    });
+
+    it('publishes intent before configuration, and stops at unverified after applying it', async () => {
+        mocks.enable.mockImplementation(async () => {
+            expect(mocks.data.store).toMatchObject({ desiredState: 'on', configurationState: 'applying' });
+            expect(getConnectionStatus(mocks.data.store)).toBe('connecting');
+            return true;
+        });
+        const snapshot = await controller.connectBrowser();
+        expect(snapshot).toMatchObject({ desiredState: 'on', configurationState: 'applied', effectiveServerId: selected.id });
+        expect(getConnectionStatus(snapshot)).toBe('unverified');
+    });
+
+    it('serializes repeated connect requests without toggling intent or applying twice', async () => {
+        const [first, second] = await Promise.all([controller.connectBrowser(), controller.connectBrowser()]);
+        expect(first.configurationId).toBe(second.configurationId);
+        expect(mocks.enable).toHaveBeenCalledTimes(1);
+        expect(second.desiredState).toBe('on');
+    });
+
+    it('keeps intent when applying the proxy fails', async () => {
+        mocks.enable.mockRejectedValue(new Error('Browser setting failed'));
+        const snapshot = await controller.connectBrowser();
+        expect(snapshot).toMatchObject({ desiredState: 'on', configurationState: 'error', failureReason: 'configuration_failed' });
+        expect(getConnectionStatus(snapshot)).toBe('error');
+    });
+
+    it('does not accept a callback success when the actual proxy is not controlled', async () => {
+        mocks.enable.mockResolvedValue(false);
+        expect(await controller.connectBrowser()).toMatchObject({ desiredState: 'on', failureReason: 'proxy_conflict' });
+    });
+
+    it.each([
+        ['Login session expired', 'auth_required'], ['Missing browser permissions', 'missing_permissions'],
+    ])('keeps intent after preflight fails: %s', async (error, failureReason) => {
+        mocks.validate.mockResolvedValue({ ok: false, error });
+        expect(await controller.connectBrowser()).toMatchObject({ desiredState: 'on', failureReason });
+        expect(mocks.enable).not.toHaveBeenCalled();
+    });
+
+    it('preserves the effective server and invalidates verification when selection changes', async () => {
+        await controller.connectBrowser();
+        mocks.data.server.active = { ...selected, id: 'server-2', endpoint: 'other.example' };
+        const snapshot = await controller.checkAppliedConnection();
+        expect(snapshot).toMatchObject({ effectiveServerId: 'server-1', failureReason: 'server_changed', verification: { status: 'unverified' } });
+        expect(getConnectionStatus(snapshot)).toBe('error');
+    });
+
+    it('invalidates success if server selection changes during configuration', async () => {
+        mocks.enable.mockImplementation(async () => {
+            mocks.data.server.active = { ...selected, id: 'server-2' };
+            return true;
+        });
+        expect(await controller.connectBrowser()).toMatchObject({ effectiveServerId: 'server-1', failureReason: 'server_changed' });
+    });
+
+    it('keeps connection intent after session loss and control conflicts', async () => {
+        await controller.connectBrowser();
+        expect(await controller.invalidateConnection('auth_required')).toMatchObject({ desiredState: 'on', failureReason: 'auth_required' });
+        mocks.inspect.mockResolvedValue(false);
+        expect(await controller.checkAppliedConnection()).toMatchObject({ desiredState: 'on', failureReason: 'proxy_conflict' });
+    });
+
+    it('invalidates evidence when reading browser settings throws', async () => {
+        await controller.connectBrowser();
+        mocks.inspect.mockRejectedValue(new Error('Setting read denied'));
+        expect(await controller.checkAppliedConnection()).toMatchObject({ failureReason: 'proxy_conflict', verification: { status: 'unverified' } });
+    });
+
+    it('preserves failure reasons when verification expires', async () => {
+        await controller.connectBrowser();
+        await controller.invalidateConnection('auth_required');
+        expect(await controller.invalidateConnection()).toMatchObject({ failureReason: 'auth_required' });
+    });
+
+    it('does not report off if configuration release fails', async () => {
+        await controller.connectBrowser();
+        mocks.disable.mockResolvedValue(false);
+        const snapshot = await controller.disconnectBrowser();
+        expect(snapshot).toMatchObject({ desiredState: 'off', configurationState: 'error', failureReason: 'release_failed' });
+        expect(getConnectionStatus(snapshot)).toBe('error');
+    });
+
+    it('removes proof and effective configuration after an explicit disconnect', async () => {
+        await controller.connectBrowser();
+        const snapshot = await controller.disconnectBrowser();
+        expect(snapshot).toMatchObject({ desiredState: 'off', configurationState: 'not_applied', appliedProxy: null, configurationId: null });
+        expect(getConnectionStatus(snapshot)).toBe('off');
+    });
+});

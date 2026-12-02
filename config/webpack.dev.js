@@ -5,22 +5,15 @@ const path = require('path');
 const webpack = require('webpack');
 const webpackDevServer = require('webpack-dev-server');
 
-for (let name in config.entry) {
-  config.entry[name] = [
-    'webpack/hot/dev-server',
-    `webpack-dev-server/client?hot=true&hostname=${host}&port=${port}`,
-  ].concat(config.entry[name]);
-}
-
 const compiler = webpack(config);
 
 const server = new webpackDevServer({
   hot: true,
   liveReload: false,
   client: {
-    webSocketTransport: 'sockjs',
+    webSocketTransport: 'ws',
   },
-  webSocketServer: 'sockjs',
+  webSocketServer: 'ws',
   port: port,
   host: host,
   static: {

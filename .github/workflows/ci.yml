@@ -35,7 +35,10 @@ jobs:
       - name: TypeCheck (tsc)
         run: npm run typecheck
 
-      - name: Run Vitest Suite (26 tests)
+      - name: Lint
+        run: npm run lint
+
+      - name: Run Vitest Suite
         run: npm test
 
       - name: Build Firefox Extension

@@ -1,4 +1,3 @@
-const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin;
 const CssMinimizerPlugin = require("css-minimizer-webpack-plugin");
 const TerserPlugin = require('terser-webpack-plugin');
 const ZipPlugin = require('zip-webpack-plugin');
@@ -46,7 +45,6 @@ config.plugins = (config.plugins || []).concat(
         filename: zipFilename,
         path: path.join(__dirname, '../', 'zip'),
     }),
-    new BundleAnalyzerPlugin({ analyzerMode: 'disabled' }),
 );
 
 config.resolve = {

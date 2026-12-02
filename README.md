@@ -51,7 +51,7 @@ This section will help you set up the VPN Extension project on your local machin
 
 Make sure you have the following installed on your system:
 
-- [Node.js](https://nodejs.org/) (v16 or higher)
+- [Node.js](https://nodejs.org/) (22.15+ on the 22.x line, 24.x, or 26+). CI uses Node 22.x; `@types/node` follows that runtime.
 - [npm](https://www.npmjs.com/)
 - A Chromium-based browser (e.g. Chrome, Edge) or Firefox
 
@@ -78,8 +78,12 @@ cd midorivpn-extension
 Use npm to install the required packages:
 
 ```bash
-npm install
+npm ci
 ```
+
+Use `nvm use` to select the Node 22 runtime used in CI. Unit tests run in Node because the current suite exercises OAuth, HTTP helpers, proxy routing, and the privacy bridge without a DOM. The Firefox popup test above covers the rendered interface. Dependabot checks npm updates weekly and groups compatible minor and patch releases.
+
+The dependency refresh keeps Babel 7, Pinia 3, dotenv 17, Vitest 4, and TypeScript 6 on their existing major lines. In particular, `typescript-eslint` 8.74 requires TypeScript below 6.1. The lockfile was resolved with `npm update --before=2026-12-02T00:00:00Z` because Babel 7.29.17 referenced unpublished packages at update time; use `npm ci` to reproduce the verified tree.
 
 ## ⚙️ Environment Configuration (.env)
 Copy the example file .env.example and rename it to `.env`:

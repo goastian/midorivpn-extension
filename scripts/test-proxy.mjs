@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { createServer as httpServer, request as httpRequest } from 'node:http';
 import { createServer as httpsServer } from 'node:https';
 import { connect, createServer as netServer } from 'node:net';
-import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { openSync, closeSync } from 'node:fs';
 import { tmpdir, networkInterfaces } from 'node:os';
 import path from 'node:path';
@@ -39,6 +39,7 @@ class CDP {
             if (!message.id) return;
             const entry = this.pending.get(message.id);
             this.pending.delete(message.id);
+            if (!entry) return;
             if (message.error) entry.reject(new Error(JSON.stringify(message.error)));
             else entry.resolve(message.result);
         });
@@ -93,6 +94,7 @@ class Marionette {
                 if (!Array.isArray(response)) { this.greeted(); continue; }
                 const entry = this.pending.get(response[1]);
                 this.pending.delete(response[1]);
+                if (!entry) continue;
                 if (response[2]) entry.reject(new Error(JSON.stringify(response[2])));
                 else entry.resolve(response[3]);
             }
@@ -125,13 +127,14 @@ class Marionette {
     close() { this.socket.destroy(); }
 }
 
-async function startBrowser(kind, extension, work, log) {
+async function startBrowser(kind, extension, work, log, options = {}) {
     const profile = path.join(work, 'profile');
-    await mkdir(profile);
+    await mkdir(profile, { recursive: true });
     if (kind === 'chrome') {
+        await rm(path.join(profile, 'DevToolsActivePort'), {force:true});
         const process = spawn(globalThis.process.env.PROXY_TEST_BROWSER_BINARY || 'chromium', ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking',
-            `--ignore-certificate-errors-spki-list=${(await readFile(path.join(work, 'spki.txt'), 'utf8')).trim()}`, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
-            `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, 'about:blank'], { stdio: ['ignore', log, log] });
+            `--ignore-certificate-errors-spki-list=${(await readFile(path.join(work, 'spki.txt'), 'utf8')).trim()}`, ...(options.extensionControl ? ['--enable-unsafe-extension-debugging'] : []), '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+            ...(options.extensionControl ? [] : [`--disable-extensions-except=${extension}`]), `--load-extension=${extension}`, 'about:blank'], { stdio: ['ignore', log, log] });
         const active = await until(async () => (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'), 'Chrome debug port');
         const base = `http://127.0.0.1:${active[0]}`;
         const targets = () => fetch(`${base}/json/list`).then((res) => res.json());
@@ -139,12 +142,13 @@ async function startBrowser(kind, extension, work, log) {
         const worker = await until(async () => (await targets()).find((target) => target.type === 'service_worker' && target.url.startsWith(`chrome-extension://${id}/`)), 'MidoriVPN extension worker');
         const target = (await targets()).find((candidate) => candidate.type === 'page');
         const client = await CDP.open(target.webSocketDebuggerUrl);
-        return { process, client, probe: new URL('probe.html', worker.url).href };
+        return { process, client, probe: new URL('probe.html', worker.url).href, base, id };
     }
     const temporaryPort = netServer();
     const port = await listen(temporaryPort);
     await new Promise((resolve) => temporaryPort.close(resolve));
     const prefs = {
+        ...(options.iceLoopback ? { 'media.peerconnection.ice.loopback': true } : {}),
         'marionette.port': port, 'browser.shell.checkDefaultBrowser': false, 'browser.aboutwelcome.enabled': false,
         'browser.startup.homepage_override.mstone': 'ignore', 'browser.startup.homepage': 'about:blank',
         'browser.newtabpage.enabled': false, 'datareporting.policy.dataSubmissionEnabled': false,
@@ -161,7 +165,7 @@ async function startBrowser(kind, extension, work, log) {
     const socket = await until(() => new Promise((resolve, reject) => {
         const socket = connect(port, '127.0.0.1', () => resolve(socket));
         socket.once('error', reject);
-    }), 'Firefox Marionette');
+    }), 'Firefox Marionette', options.iceLoopback ? 60000 : 20000);
     const client = new Marionette(socket);
     await client.ready;
     await client.send('WebDriver:NewSession', { capabilities: { alwaysMatch: { acceptInsecureCerts: false, pageLoadStrategy: 'none' } } });
@@ -175,7 +179,7 @@ async function startBrowser(kind, extension, work, log) {
     await client.eval(`ChromeUtils.importESModule('resource://gre/modules/ExtensionPermissions.sys.mjs').ExtensionPermissions.add(${JSON.stringify(id)}, {permissions: [], origins: ['<all_urls>']})`);
     const probe = await client.eval(`WebExtensionPolicy.getByID(${JSON.stringify(id)}).getURL('probe.html')`);
     await client.send('Marionette:SetContext', { value: 'content' });
-    return { process, client, probe };
+    return { process, client, probe, id };
 }
 
 async function test(kind) {
@@ -578,6 +582,10 @@ async function test(kind) {
     }
 }
 
-const choice = globalThis.process.argv[2] || 'firefox';
-assert.ok(['firefox', 'chrome', 'midori'].includes(choice), 'Usage: node scripts/test-proxy.mjs [firefox|chrome|midori]');
-await test(choice);
+export { CDP, Marionette, startBrowser, until, delay, listen, root, run };
+
+if (globalThis.process.argv[1] && path.resolve(globalThis.process.argv[1]) === fileURLToPath(import.meta.url)) {
+    const choice = globalThis.process.argv[2] || 'firefox';
+    assert.ok(['firefox', 'chrome', 'midori'].includes(choice), 'Usage: node scripts/test-proxy.mjs [firefox|chrome|midori]');
+    await test(choice);
+}

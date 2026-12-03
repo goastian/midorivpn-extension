@@ -23,7 +23,7 @@
 .brand-lockup { gap: 12px; min-width: 0; }
 .brand-rule { width: 1px; height: 22px; background: var(--line); flex-shrink: 0; }
 .astian-logo { width: 65px; height: auto; }
-.vpn-logo { width: 126px; max-width: 100%; height: auto; }
+.vpn-logo { width: 126px; max-width: 100%; min-width: 0; height: auto; flex-shrink: 1; }
 img { display: block; object-fit: contain; }
 @media (max-width: 350px) {
     .brand-header { padding-inline: 16px; }

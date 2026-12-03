@@ -1,7 +1,7 @@
 {
   "minimum_chrome_version": "158.0.8127.88",
   "permissions": ["webRequestAuthProvider", "sidePanel"],
-  "side_panel": { "default_path": "popup.html" },
+  "side_panel": { "default_path": "panel.html" },
   "background": {
     "service_worker": "background.js",
     "type": "module"

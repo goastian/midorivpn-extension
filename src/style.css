@@ -90,6 +90,12 @@ p { text-wrap: pretty; }
     min-height: var(--popup-height);
   }
 }
+html[data-surface="panel"] body {
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 100dvh;
+  min-block-size: 0;
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important;

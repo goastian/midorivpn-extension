@@ -163,6 +163,12 @@ const config = {
       cache: false,
     }),
     new HtmlWebpackPlugin({
+      template: path.join(__dirname, 'public', 'panel.html'),
+      filename: 'panel.html',
+      chunks: ['popup'],
+      cache: false,
+    }),
+    new HtmlWebpackPlugin({
       template: path.join(__dirname, 'public', 'welcome.html'),
       filename: 'welcome.html',
       chunks: ['welcome'],

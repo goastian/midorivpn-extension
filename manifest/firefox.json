@@ -1,5 +1,5 @@
 {
-  "sidebar_action": { "default_title": "MidoriVPN", "default_panel": "popup.html" },
+  "sidebar_action": { "default_title": "MidoriVPN", "default_panel": "panel.html" },
   "background": {
     "scripts": ["background.js"],
     "type": "module"
@@ -26,7 +26,7 @@
   "browser_specific_settings": {
     "gecko": {
       "id": "midorivpn@astian.org",
-      "strict_min_version": "161.0"
+      "strict_min_version": "150.0"
     }
   }
 }

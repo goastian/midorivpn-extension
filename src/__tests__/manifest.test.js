@@ -15,10 +15,10 @@ describe('browser-specific manifests', () => {
         expect(manifest).not.toHaveProperty('browser_specific_settings');
         expect(manifest.permissions).toContain('webRequestAuthProvider');
     });
-    it('emits only a background script for Firefox with a tested minimum', () => {
+    it('emits only a background script for Firefox with its declared minimum', () => {
         const manifest = createManifest('firefox', main, firefox);
         expect(manifest.background).toEqual({ scripts: ['background.js'], type: 'module' });
-        expect(manifest.browser_specific_settings.gecko.strict_min_version).toBe('161.0');
+        expect(manifest.browser_specific_settings.gecko.strict_min_version).toBe('150.0');
         expect(manifest.permissions).toContain('webRequestBlocking');
     });
     it('refuses mixed or unknown targets at build time', () => {

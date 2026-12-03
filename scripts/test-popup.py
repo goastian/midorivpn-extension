@@ -208,10 +208,26 @@ def main():
                     fixture = f'const snapshot = {json.dumps(snapshot)};' + '''
                     const server = { id: 'test-es', name: 'Madrid · España', country_code: 'ES', endpoint: '192.0.2.10:443', proxy_port: 443, supports_proxy: true };
                     browser.runtime.onMessage.addListener(message => Promise.resolve({ success: true,
-                        data: message.type === 'getConnectionSnapshot' ? snapshot : message.type === 'loadUser' ? { name: 'Popup test' } : { servers: [server] } }));
+                        data: message.type === 'getConnectionSnapshot' ? snapshot : message.type === 'selectServer' ? { active: server, snapshot } : message.type === 'loadUser' ? { name: 'Popup test' } : { servers: [server] } }));
                     '''
                     if state.startswith('signed-in'):
-                        fixture += "browser.storage.local.set({ access_token: 'test-ui-only', token_expires_at: Date.now() + 86400000, store: snapshot });"
+                        fixture += '''(async () => {
+                            const key = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+                            const db = await new Promise((resolve, reject) => {
+                                const request = indexedDB.open('midori_vpn_keystore', 1);
+                                request.onupgradeneeded = () => request.result.createObjectStore('keys');
+                                request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+                            });
+                            await new Promise((resolve, reject) => {
+                                const tx = db.transaction('keys', 'readwrite'); tx.objectStore('keys').put(key, 'token_encryption_key');
+                                tx.oncomplete = () => { db.close(); resolve(); }; tx.onabort = () => reject(tx.error);
+                            });
+                            const iv = crypto.getRandomValues(new Uint8Array(12));
+                            const ciphertext = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, new TextEncoder().encode('test-ui-only'));
+                            const b64 = value => btoa(String.fromCharCode(...new Uint8Array(value)));
+                            await browser.storage.local.set({ access_token_enc: {iv: b64(iv), ciphertext: b64(ciphertext)},
+                                token_expires_at: Date.now() + 86400000, store: snapshot, server: {active: server} });
+                        })();'''
                     (extension / 'popup-fixture.js').write_text(fixture)
                     client.command('Addon:Install', {'path': str(extension), 'temporary': True})
                     check_popup(client, extension_id, state, args.output, display_id)

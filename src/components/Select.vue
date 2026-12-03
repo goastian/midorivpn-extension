@@ -6,6 +6,8 @@
             class="selector-btn"
             :class="{ 'is-open': open }"
             :aria-expanded="open"
+            :disabled="selecting"
+            :aria-busy="selecting"
             aria-haspopup="listbox"
             aria-controls="location-list"
             :aria-label="selected ? `Virtual location: ${selected.label}` : 'Choose a virtual location'"
@@ -61,12 +63,8 @@
 <script>
 import useVpnStore from '../stores/useVpnStore.js';
 import log from '../utils/logger.js';
-
-/** Strips port from an endpoint string ("1.2.3.4:51820" → "1.2.3.4") */
-function stripPort(endpoint) {
-    if (!endpoint) return '';
-    return endpoint.split(':')[0];
-}
+import { parseEndpointHost } from '../utils/proxy-routing';
+import useNotificationStore from '../stores/useNotificationStore.js';
 
 function countryCodeToFlag(countryCode) {
     if (!countryCode || countryCode.length !== 2) return '🌐';
@@ -83,6 +81,7 @@ export default {
             vpn: useVpnStore(),
             open: false,
             loading: false,
+            selecting: false,
         };
     },
 
@@ -96,7 +95,7 @@ export default {
                 id: s.id,
                 label: s.name || s.country_code || 'Global Server',
                 country_code: s.country_code || (s.name && s.name.length === 2 ? s.name : ''),
-                ip: stripPort(s.endpoint),
+                ip: parseEndpointHost(s.endpoint || s.host) || '',
                 _ref: s,
             }));
         },
@@ -188,14 +187,22 @@ export default {
             }
         },
 
-        pick(opt) {
+        async pick(opt) {
+            if (this.selecting) return;
+            this.selecting = true;
             log.diag('selector', 'pick', {
                 id: opt?.id || null,
                 label: opt?.label || null,
                 ip: opt?.ip || null,
             });
-            this.vpn.setActive(opt._ref);
             this.closeDropdown();
+            try {
+                await this.vpn.setActive(opt._ref);
+            } catch (error) {
+                useNotificationStore().add({ type: 'error', title: 'Location change failed', description: error.message });
+            } finally {
+                this.selecting = false;
+            }
         },
     },
 };

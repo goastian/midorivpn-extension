@@ -14,7 +14,7 @@ import {
 } from '../utils/privacy-status.ts';
 import {
   initializeConnection, connectBrowser, disconnectBrowser,
-  invalidateConnection, checkAppliedConnection,
+  invalidateConnection, checkAppliedConnection, selectServer, reconcileServerSelection,
 } from './connection.js';
 import { createConnectionSnapshot } from '../utils/connection-state';
 import { createProxyAuthHandler, registerProxyAuthentication } from './proxy-auth';
@@ -128,11 +128,17 @@ const handlers = {
     await connectionReady;
     return disconnectBrowser();
   },
+  selectServer: async (msg) => {
+    await connectionReady;
+    return selectServer(msg.server);
+  },
   logout: async () => {
     await connectionReady;
     const snapshot = await disconnectBrowser();
     if (snapshot.failureReason) throw new Error('Could not release browser proxy settings');
     await clearTokens();
+    user.clearCache();
+    serverManager.clearCache();
     await browser.storage.local.remove(['user', 'logged_in_at']);
     return snapshot;
   },
@@ -444,7 +450,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     }
   }
   if (changes.server) {
-    checkAppliedConnection().catch((error) => log.warn('connection', error));
+    reconcileServerSelection().catch((error) => log.warn('connection', error));
   }
   if (!changes.access_token && !changes.access_token_enc && !changes.refresh_token && !changes.refresh_token_enc && !changes.token_expires_at) return;
   syncTokenSession().catch((error) => {

@@ -41,6 +41,31 @@ describe('resolveProxyServer', () => {
         expect(resolveProxyServer({ endpoint: 'h.example', proxy_port: '3128' }))
             .toEqual({ host: 'h.example', port: 3128, scheme: 'https' });
     });
+
+    it.each(['2001:db8::1', '[2001:db8::1]', '[2001:db8::1]:51820'])(
+        'preserves the IPv6 address in %s', (endpoint) => {
+            expect(resolveProxyServer({ endpoint, proxy_port: 65535 }))
+                .toEqual({ host: '2001:db8::1', port: 65535, scheme: 'https' });
+        });
+
+    it.each([0, 65536, 443.5, Infinity, NaN, '', ' ', '1e3', '0x1bb', '443.0', true])(
+        'rejects invalid proxy port %s', (proxy_port) => {
+            expect(resolveProxyServer({ host: 'proxy.example', proxy_port: proxy_port as any })).toBeNull();
+        });
+
+    it.each(['https://proxy.example', 'user:pass@proxy.example', 'proxy.example/path', 'proxy.example#x',
+        'proxy.example?', 'proxy.example:', 'proxy.example:65536', '[::1]:0', '[::1', '::bad::',
+        'bad host', 'proxy\\example', 'proxy.example\n', 'bad_host', '-bad.example', '256.1.2.3', '[example.com]']) (
+        'rejects malformed endpoint %s', (endpoint) => {
+            expect(resolveProxyServer({ endpoint })).toBeNull();
+        });
+
+    it('rejects unrecognized schemes and plaintext remote proxies', () => {
+        expect(resolveProxyServer({ host: 'proxy.example', proxy_scheme: 'socks5' })).toBeNull();
+        expect(resolveProxyServer({ host: 'proxy.example', proxy_scheme: 'http' })).toBeNull();
+        expect(resolveProxyServer({ host: '[::1]', proxy_scheme: 'http' }))
+            .toEqual({ host: '::1', port: 443, scheme: 'http' });
+    });
 });
 
 describe('buildBypassDomains', () => {

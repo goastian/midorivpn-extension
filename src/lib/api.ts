@@ -39,8 +39,22 @@ class RefreshTokenError extends Error {
     }
 }
 
-let isRefreshing = false;
-let refreshQueue: Array<{ resolve: (token: string) => void; reject: (err: Error) => void }> = [];
+let refreshPromise: Promise<string> | null = null;
+let sessionGeneration = 0;
+let tokenMutation: Promise<unknown> = Promise.resolve();
+
+class TokenPersistenceError extends Error {}
+class SessionChangedError extends Error {}
+
+function mutateTokens<T>(operation: () => Promise<T>): Promise<T> {
+    const result = tokenMutation.then(operation);
+    tokenMutation = result.catch(() => {});
+    return result;
+}
+
+function assertSession(generation: number): void {
+    if (generation !== sessionGeneration) throw new SessionChangedError('Session changed');
+}
 let refreshBlockedUntil = 0;
 let refreshFailureCount = 0;
 let backoffHydrated = false;
@@ -75,8 +89,10 @@ function sessionStorageSet(data: Record<string, any>): Promise<void> {
 
 async function hydrateRefreshBackoff(): Promise<void> {
     if (backoffHydrated) return;
+    const generation = sessionGeneration;
     backoffHydrated = true;
     const stored = await sessionStorageGet([REFRESH_BACKOFF_STORAGE_KEY]);
+    if (generation !== sessionGeneration) return;
     const entry = stored[REFRESH_BACKOFF_STORAGE_KEY];
     if (entry && typeof entry === 'object') {
         if (Number.isFinite(entry.refreshBlockedUntil)) {
@@ -94,76 +110,92 @@ function persistRefreshBackoff(): void {
     }).catch(() => { /* ignore */ });
 }
 
-function processRefreshQueue(error: Error | null, token: string | null) {
-    refreshQueue.forEach(({ resolve, reject }) => {
-        if (error) reject(error);
-        else resolve(token!);
-    });
-    refreshQueue = [];
-}
-
 function storageGet(keys: string[]): Promise<Record<string, any>> {
-    return new Promise((resolve) => {
-        chrome.storage.local.get(keys, (result) => resolve(result || {}));
+    return new Promise((resolve, reject) => {
+        chrome.storage.local.get(keys, (result) => chrome.runtime?.lastError
+            ? reject(new Error(chrome.runtime.lastError.message)) : resolve(result || {}));
     });
 }
 
 function storageSet(data: Record<string, any>): Promise<void> {
-    return new Promise((resolve) => {
-        chrome.storage.local.set(data, () => resolve());
+    return new Promise((resolve, reject) => {
+        chrome.storage.local.set(data, () => chrome.runtime?.lastError
+            ? reject(new Error(chrome.runtime.lastError.message)) : resolve());
     });
 }
 
 function storageRemove(keys: string[]): Promise<void> {
-    return new Promise((resolve) => {
-        chrome.storage.local.remove(keys, () => resolve());
+    return new Promise((resolve, reject) => {
+        chrome.storage.local.remove(keys, () => chrome.runtime?.lastError
+            ? reject(new Error(chrome.runtime.lastError.message)) : resolve());
     });
 }
 
+const SESSION_KEYS = ['access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc',
+    'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey', 'pkce_state', 'pkce_verifier'];
+
 async function getTokens(): Promise<StoredTokens> {
+    const generation = sessionGeneration;
     const raw = await storageGet(['access_token_enc', 'refresh_token_enc', 'token_expires_at', 'access_token', 'refresh_token']);
+    if (raw.access_token || raw.refresh_token) await storageRemove(['access_token', 'refresh_token']);
     const result: StoredTokens = { token_expires_at: raw.token_expires_at };
-    // Decrypt if encrypted versions exist; fall back to legacy plaintext for migration.
-    if (raw.access_token_enc) {
-        try { result.access_token = await decryptToken(raw.access_token_enc); } catch { /* skip */ }
-    } else if (raw.access_token) {
-        result.access_token = raw.access_token;
+    try {
+        if (raw.access_token_enc) result.access_token = await decryptToken(raw.access_token_enc);
+        if (raw.refresh_token_enc) result.refresh_token = await decryptToken(raw.refresh_token_enc);
+    } catch {
+        if (generation === sessionGeneration) await clearTokens();
+        return {};
     }
-    if (raw.refresh_token_enc) {
-        try { result.refresh_token = await decryptToken(raw.refresh_token_enc); } catch { /* skip */ }
-    } else if (raw.refresh_token) {
-        result.refresh_token = raw.refresh_token;
-    }
-    return result;
+    return generation === sessionGeneration ? result : {};
 }
 
-async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?: number): Promise<void> {
-    const data: Record<string, any> = {};
-    try {
-        data.access_token_enc = await encryptToken(accessToken);
-        // Remove any legacy plaintext key
-        await storageRemove(['access_token']);
-    } catch {
-        data.access_token = accessToken; // fallback if SubtleCrypto unavailable
-    }
-    if (refreshToken) {
+function resetSessionMemory(): void {
+    sessionGeneration += 1;
+    refreshPromise = null;
+    invalidateProxyTokenCache();
+    resetRefreshBackoff();
+    backoffHydrated = true;
+}
+
+export function getSessionGeneration(): number {
+    return sessionGeneration;
+}
+
+async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?: number, expectedGeneration?: number): Promise<void> {
+    if (expectedGeneration === undefined) resetSessionMemory();
+    const generation = expectedGeneration ?? sessionGeneration;
+    return mutateTokens(async () => {
+        assertSession(generation);
         try {
-            data.refresh_token_enc = await encryptToken(refreshToken);
-            await storageRemove(['refresh_token']);
-        } catch {
-            data.refresh_token = refreshToken;
+            const data: Record<string, any> = { access_token_enc: await encryptToken(accessToken) };
+            if (refreshToken) data.refresh_token_enc = await encryptToken(refreshToken);
+            assertSession(generation);
+            data.token_expires_at = expiresIn && Number.isFinite(expiresIn) && expiresIn > 0
+                ? Date.now() + expiresIn * 1000 : null;
+            await storageRemove(['access_token', 'refresh_token', ...(!refreshToken ? ['refresh_token_enc'] : [])]);
+            assertSession(generation);
+            await storageSet(data);
+            assertSession(generation);
+            await purgeLegacyKeyMaterial();
+            invalidateProxyTokenCache();
+        } catch (error) {
+            if (error instanceof SessionChangedError) throw error;
+            if (generation === sessionGeneration) {
+                resetSessionMemory();
+                await storageRemove(SESSION_KEYS);
+            }
+            throw new TokenPersistenceError('Could not securely save session. Sign in again.', { cause: error });
         }
-    }
-    if (expiresIn) data.token_expires_at = Date.now() + expiresIn * 1000;
-    await storageSet(data);
-    // Once we've re-encrypted with the new (non-extractable) key, drop any
-    // legacy PBKDF2 key material that may still be sitting in storage.
-    purgeLegacyKeyMaterial().catch(() => { /* ignore */ });
+    });
 }
 
 async function clearTokens(): Promise<void> {
-    invalidateProxyTokenCache();
-    await storageRemove(['access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc', 'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey']);
+    resetSessionMemory();
+    await mutateTokens(async () => {
+        await storageRemove(SESSION_KEYS);
+        const session = chrome.storage.session;
+        if (session?.remove) await session.remove(['pkce_state', 'pkce_verifier']);
+    });
 }
 
 function nextRefreshBackoffMs(retryAfterMs = 0): number {
@@ -195,7 +227,7 @@ function resetRefreshBackoff() {
     persistRefreshBackoff();
 }
 
-async function tryRefreshToken(): Promise<string> {
+async function tryRefreshToken(generation: number): Promise<string> {
     await hydrateRefreshBackoff();
     const cooldownMs = getRefreshCooldownRemainingMs();
     if (cooldownMs > 0) {
@@ -209,6 +241,7 @@ async function tryRefreshToken(): Promise<string> {
     }
 
     const { refresh_token } = await getTokens();
+    assertSession(generation);
     if (!refresh_token) throw new RefreshTokenError('No refresh token', true);
 
     log.info('api', 'refreshing access token…');
@@ -230,20 +263,27 @@ async function tryRefreshToken(): Promise<string> {
         if (directRes.ok) {
             const authJson = await directRes.json();
             if (authJson?.access_token) {
-                await saveTokens(authJson.access_token, authJson.refresh_token || refresh_token, authJson.expires_in);
+                await saveTokens(authJson.access_token, authJson.refresh_token || refresh_token, authJson.expires_in, generation);
                 resetRefreshBackoff();
                 log.info('api', 'Authentik direct refresh OK, expires_in=', authJson.expires_in);
                 return authJson.access_token;
             }
         } else {
-            const directErr = await directRes.text();
-            log.warn('api', 'Direct Authentik refresh response:', directRes.status, directErr);
+            if (TRANSIENT_REFRESH_STATUSES.has(directRes.status) || [400, 401, 403].includes(directRes.status)) {
+                throw new RefreshTokenError(`Token refresh failed: ${directRes.status}`,
+                    [400, 401, 403].includes(directRes.status), TRANSIENT_REFRESH_STATUSES.has(directRes.status),
+                    parseRetryAfterMs(directRes.headers.get('Retry-After'), MAX_REFRESH_COOLDOWN_MS));
+            }
+            log.warn('api', 'Direct Authentik refresh response:', directRes.status);
         }
     } catch (directErr) {
+        if (directErr instanceof RefreshTokenError || directErr instanceof TokenPersistenceError || directErr instanceof SessionChangedError) throw directErr;
+        assertSession(generation);
         log.warn('api', 'Direct Authentik refresh network error:', (directErr as Error)?.message || directErr);
     }
 
     // 2. Fallback to vpn-core proxy refresh
+    assertSession(generation);
     let res: Response;
     try {
         res = await fetch(`${API_URL}/api/v1/auth/refresh`, {
@@ -271,7 +311,7 @@ async function tryRefreshToken(): Promise<string> {
         throw new RefreshTokenError('Invalid refresh response');
     }
 
-    await saveTokens(json.data.access_token, json.data.refresh_token, json.data.expires_in);
+    await saveTokens(json.data.access_token, json.data.refresh_token || refresh_token, json.data.expires_in, generation);
     resetRefreshBackoff();
     const expires = json.data.expires_in ? `${json.data.expires_in}s` : 'unknown';
     log.info('api', 'refresh OK, expires_in=', expires);
@@ -287,34 +327,29 @@ function isTokenExpiringSoon(tokenExpiresAt?: number): boolean {
 }
 
 async function refreshAccessToken(): Promise<string> {
-    if (!isRefreshing) {
-        isRefreshing = true;
+    if (refreshPromise) return refreshPromise;
+    const generation = sessionGeneration;
+    const operation = (async () => {
         try {
-            const newToken = await tryRefreshToken();
-            processRefreshQueue(null, newToken);
-            return newToken;
-        } catch (err) {
-            const refreshErr = err instanceof RefreshTokenError
-                ? err
-                : new RefreshTokenError((err as Error)?.message || 'Token refresh failed');
-
-            if (refreshErr.transient && !refreshErr.cooldownActive) {
-                rememberTransientRefreshFailure(refreshErr);
-            }
-
-            processRefreshQueue(refreshErr, null);
+            const token = await tryRefreshToken(generation);
+            assertSession(generation);
+            return token;
+        } catch (error) {
+            assertSession(generation);
+            const refreshErr = error instanceof RefreshTokenError ? error :
+                new RefreshTokenError((error as Error)?.message || 'Token refresh failed');
+            if (refreshErr.transient && !refreshErr.cooldownActive) rememberTransientRefreshFailure(refreshErr);
             throw refreshErr;
         } finally {
-            isRefreshing = false;
+            if (generation === sessionGeneration) refreshPromise = null;
         }
-    }
-
-    return new Promise<string>((resolve, reject) => {
-        refreshQueue.push({ resolve, reject });
-    });
+    })();
+    refreshPromise = operation;
+    return operation;
 }
 
 async function ensureValidAccessToken(forceRefresh = false): Promise<string | null> {
+    const generation = sessionGeneration;
     const { access_token, refresh_token, token_expires_at } = await getTokens();
 
     if (!forceRefresh) {
@@ -338,8 +373,10 @@ async function ensureValidAccessToken(forceRefresh = false): Promise<string | nu
     try {
         return await refreshAccessToken();
     } catch (err) {
+        if (generation !== sessionGeneration) return null;
         if ((err as RefreshTokenError).shouldClear) {
             await clearTokens();
+            return null;
         }
 
         if (access_token && token_expires_at && token_expires_at > Date.now()) {
@@ -366,7 +403,9 @@ function getNextRefreshAttemptTimestamp(): number | null {
 }
 
 async function request<T>(path: string, options: RequestInit = {}, _isRetry = false): Promise<T> {
+    const generation = sessionGeneration;
     const access_token = await ensureValidAccessToken();
+    assertSession(generation);
 
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -378,6 +417,7 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
     }
 
     const res = await fetch(`${API_URL}${path}`, { ...options, headers, signal: options.signal || AbortSignal.timeout(15000) });
+    assertSession(generation);
 
     if (res.status === 401 && !_isRetry) {
         try {
@@ -391,7 +431,7 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
                 },
             }, true);
         } catch (err) {
-            if ((err as RefreshTokenError).shouldClear) {
+            if (generation === sessionGeneration && (err as RefreshTokenError).shouldClear) {
                 await clearTokens();
             }
 
@@ -405,6 +445,7 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
     }
 
     const json: ApiResponse<T> = await res.json();
+    assertSession(generation);
 
     if (!res.ok || json.error) {
         throw new Error(json.error || `Request failed: ${res.status}`);
@@ -550,8 +591,9 @@ export function invalidateProxyTokenCache(): void {
 }
 
 export async function getProxyScopedToken(): Promise<string | null> {
+    const generation = sessionGeneration;
     const accessToken = await ensureValidAccessToken();
-    if (!accessToken) {
+    if (!accessToken || generation !== sessionGeneration) {
         invalidateProxyTokenCache();
         return null;
     }
@@ -565,6 +607,7 @@ export async function getProxyScopedToken(): Promise<string | null> {
         const res = await request<ProxyCredentialsResponse>('/api/v1/control/proxy-credentials', {
             method: 'POST',
         });
+        if (generation !== sessionGeneration) return null;
         if (res && res.proxy_token) {
             cachedProxyToken = res.proxy_token;
             proxyTokenExpiresAt = now + (res.expires_in || 900) * 1000;
@@ -574,7 +617,7 @@ export async function getProxyScopedToken(): Promise<string | null> {
         log.warn('api', 'failed to fetch scoped proxy token, falling back to access token', e);
     }
 
-    return accessToken;
+    return generation === sessionGeneration ? accessToken : null;
 }
 
 export {

@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import serverManager from '../service/servers.js';
 import log from '../utils/logger.js';
+import useConnectionStore from './useStore.js';
 
 function sendBackgroundMessage(message) {
     return new Promise((resolve, reject) => {
@@ -34,15 +35,17 @@ const useServerStore = defineStore('server', {
     actions: {
         async loadServers() {
             this.serversLoading = true;
-            const applyResult = (result) => {
+            const applyResult = async (result) => {
                 if (!result?.servers) return;
                 this.servers = result.servers;
                 this.serversMeta = result.meta || null;
+                const { server } = await chrome.storage.local.get('server');
+                this.active = server?.active || null;
                 // Pick a sensible default active server when none is set or
                 // the previously-active one is no longer in the proxy list.
                 const stillValid = this.active && result.servers.some((s) => s.id === this.active.id);
                 if (!stillValid) {
-                    this.active = result.servers[0] || null;
+                    if (result.servers[0]) await this.setActive(result.servers[0]);
                 }
                 log.diag('vpn-store', 'loadServers:applied', {
                     receivedServers: result.servers.length,
@@ -54,12 +57,12 @@ const useServerStore = defineStore('server', {
 
             try {
                 // Keep network calls in background so popup lifecycle does not cancel requests.
-                applyResult(await loadServersFromBackground());
+                await applyResult(await loadServersFromBackground());
             } catch (error) {
                 log.diag('vpn-store', 'loadServers:background-failed', error?.message || String(error));
                 // Fallback to direct request in case background messaging is temporarily unavailable.
                 try {
-                    applyResult(await serverManager.loadServers());
+                    await applyResult(await serverManager.loadServers());
                 } catch (fallbackError) {
                     log.error('vpn-store', 'Error loading servers:', fallbackError || error);
                 }
@@ -68,18 +71,20 @@ const useServerStore = defineStore('server', {
             }
         },
 
-        setActive(server) {
+        async setActive(server) {
             // Deep-clone to strip Vue reactive Proxy wrappers; otherwise the
             // object cannot be passed to chrome.storage / chrome.runtime
             // (DataCloneError: Proxy object could not be cloned).
-            this.active = server ? JSON.parse(JSON.stringify(server)) : null;
+            const result = await sendBackgroundMessage({ type: 'selectServer', server: JSON.parse(JSON.stringify(server)) });
+            this.active = result.active;
+            useConnectionStore().applySnapshot(result.snapshot);
+            if (result.snapshot.failureReason) throw new Error('Could not apply this location. Browsing remains blocked.');
             log.diag('vpn-store', 'setActive', {
                 activeId: this.active?.id || null,
                 name: this.active?.name || null,
                 proxyPort: this.active?.proxy_port || null,
                 supportsProxy: this.active?.supports_proxy,
             });
-            // Persistence is handled by chromeStoragePlugin via $subscribe.
         },
 
         async provisionConnection() {
@@ -112,11 +117,7 @@ const useServerStore = defineStore('server', {
 
     getters: {
         persistFields() {
-            // 'servers' is intentionally excluded: the list must always be
-            // re-fetched from the API on popup open so deleted servers never
-            // reappear from stale storage. Only the active selection and
-            // connection id are safe to persist across sessions.
-            return ['connectionId', 'active'];
+            return [];
         },
     },
 });

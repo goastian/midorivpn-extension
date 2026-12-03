@@ -35,6 +35,11 @@ class User {
     getUser() {
         return this.__user;
     };
+
+    clearCache() {
+        this.__user = {};
+        this.__lastFetch = 0;
+    }
 };
 
 const user = new User;

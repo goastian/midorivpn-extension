@@ -51,9 +51,10 @@ export default {
   mounted() {
     if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       this._storageListener = (changes, area) => {
-        if (area === 'local' && (changes.access_token || changes.logged_in_at)) {
+        if (area === 'local' && (changes.access_token || changes.access_token_enc || changes.logged_in_at)) {
           this.checkAuth();
         }
+        if (area === 'local' && changes.server) this.vpn.active = changes.server.newValue?.active || null;
       };
       chrome.storage.onChanged.addListener(this._storageListener);
     }

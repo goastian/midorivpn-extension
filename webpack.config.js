@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { merge } = require('webpack-merge');
+const { createManifest } = require('./config/manifest');
 const Dotenv = require('dotenv-webpack');
 const { VueLoaderPlugin } = require('vue-loader');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
@@ -64,17 +64,7 @@ function buildExtensionPagesCsp() {
 function manifestMerge(fileMain, fileBrowser) {
   const main = JSON.parse(fs.readFileSync(fileMain, 'utf8'));
   const browserManifest = JSON.parse(fs.readFileSync(fileBrowser, 'utf8'));
-  const manifest = merge(main, browserManifest);
-
-  if (manifest.background && Array.isArray(manifest.background.scripts)) {
-    manifest.background.scripts = Array.from(new Set(manifest.background.scripts));
-  }
-  if (browser === 'chrome') {
-    delete manifest.background.scripts;
-    delete manifest.browser_specific_settings;
-  } else {
-    delete manifest.background.service_worker;
-  }
+  const manifest = createManifest(browser, main, browserManifest);
 
   // All MidoriVPN permissions are required at install time. Promote anything
   // that may still live under optional_* into the required sets so the browser

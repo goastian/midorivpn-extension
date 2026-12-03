@@ -1,5 +1,5 @@
 import { API_URL, REDIRECT_URI, CLIENT_ID } from '../utils/authentification';
-import { saveTokens } from './api';
+import { saveTokens, getSessionGeneration } from './api';
 import { parseRetryAfterMs } from '../utils/http';
 // @ts-expect-error untyped JS module
 import log from '../utils/logger.js';
@@ -45,6 +45,7 @@ async function clearPkce(): Promise<void> {
  * persisted, false otherwise.
  */
 export async function exchangeCode(url: string): Promise<boolean> {
+  const generation = getSessionGeneration();
   let urlObj: URL;
   let expectedURL: URL | null = null;
   try {
@@ -102,7 +103,7 @@ export async function exchangeCode(url: string): Promise<boolean> {
     if (directRes.ok) {
       const authJson = await directRes.json();
       if (authJson?.access_token) {
-        await saveTokens(authJson.access_token, authJson.refresh_token, authJson.expires_in);
+        await saveTokens(authJson.access_token, authJson.refresh_token, authJson.expires_in, generation);
         await clearPkce();
         log.info('oauth', 'Authentik PKCE token exchange succeeded');
         return true;
@@ -146,7 +147,7 @@ export async function exchangeCode(url: string): Promise<boolean> {
 
       const json = await res.json();
       if (json.data?.access_token) {
-        await saveTokens(json.data.access_token, json.data.refresh_token, json.data.expires_in);
+        await saveTokens(json.data.access_token, json.data.refresh_token, json.data.expires_in, generation);
         await clearPkce();
         log.info('oauth', 'Backend token exchange succeeded');
         return true;

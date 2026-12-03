@@ -1,8 +1,8 @@
 {
+  "minimum_chrome_version": "158.0.8127.88",
   "permissions": ["webRequestAuthProvider"],
   "background": {
     "service_worker": "background.js",
-    "scripts": ["background.js"],
     "type": "module"
   },
   "icons": {

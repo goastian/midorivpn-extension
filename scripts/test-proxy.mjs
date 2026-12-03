@@ -24,7 +24,10 @@ async function until(check, label, ms = 20000) {
     }
     throw new Error(`Timed out: ${label}`);
 }
-const listen = (server) => new Promise((resolve) => server.listen(0, '0.0.0.0', () => resolve(server.address().port)));
+const listen = (server, host = '0.0.0.0') => new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, host, () => { server.removeListener('error', reject); resolve(server.address().port); });
+});
 
 class CDP {
     constructor(ws) {
@@ -124,8 +127,8 @@ async function startBrowser(kind, extension, work, log) {
     const profile = path.join(work, 'profile');
     await mkdir(profile);
     if (kind === 'chrome') {
-        const process = spawn('chromium', ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking',
-            '--ignore-certificate-errors', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+        const process = spawn(globalThis.process.env.PROXY_TEST_BROWSER_BINARY || 'chromium', ['--headless=new', '--no-sandbox', '--no-first-run', '--disable-background-networking',
+            `--ignore-certificate-errors-spki-list=${(await readFile(path.join(work, 'spki.txt'), 'utf8')).trim()}`, '--remote-debugging-port=0', `--user-data-dir=${profile}`,
             `--disable-extensions-except=${extension}`, `--load-extension=${extension}`, 'about:blank'], { stdio: ['ignore', log, log] });
         const active = await until(async () => (await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).trim().split('\n'), 'Chrome debug port');
         const base = `http://127.0.0.1:${active[0]}`;
@@ -145,9 +148,12 @@ async function startBrowser(kind, extension, work, log) {
         'browser.newtabpage.enabled': false, 'datareporting.policy.dataSubmissionEnabled': false,
         'toolkit.telemetry.reportingpolicy.firstRun': false, 'network.proxy.no_proxies_on': '',
         'network.proxy.allow_hijacking_localhost': true, 'dom.security.https_only_mode': false, 'dom.security.https_first': false,
+        'services.settings.server': 'http://127.0.0.1:9', 'app.normandy.enabled': false,
+        'app.shield.optoutstudies.enabled': false, 'extensions.update.enabled': false,
+        'network.captive-portal-service.enabled': false, 'network.connectivity-service.enabled': false,
     };
     await writeFile(path.join(profile, 'user.js'), Object.entries(prefs).map(([key, value]) => `user_pref(${JSON.stringify(key)}, ${JSON.stringify(value)});`).join('\n'));
-    const process = spawn(kind === 'midori' ? 'midori' : 'firefox', ['--headless', '--no-remote', '--profile', profile, '--marionette', '--remote-allow-system-access', 'about:blank'], {
+    const process = spawn(globalThis.process.env.PROXY_TEST_BROWSER_BINARY || (kind === 'midori' ? 'midori' : 'firefox'), ['--headless', '--no-remote', '--profile', profile, '--marionette', '--remote-allow-system-access', 'about:blank'], {
         env: { ...globalThis.process.env, MOZ_REMOTE_ALLOW_SYSTEM_ACCESS: '1' }, stdio: ['ignore', log, log],
     });
     const socket = await until(() => new Promise((resolve, reject) => {
@@ -156,9 +162,11 @@ async function startBrowser(kind, extension, work, log) {
     }), 'Firefox Marionette');
     const client = new Marionette(socket);
     await client.ready;
-    await client.send('WebDriver:NewSession', { acceptInsecureCerts: true });
+    await client.send('WebDriver:NewSession', { acceptInsecureCerts: false });
     await client.send('WebDriver:SetTimeouts', { pageLoad: 10000, script: 10000 });
     await client.send('Marionette:SetContext', { value: 'chrome' });
+    const trustedCert = (await readFile(path.join(work, 'ca.pem'), 'utf8')).replace(/-----[^-]+-----|\s/g, '');
+    await client.eval(`(() => { Services.prefs.setBoolPref('security.enterprise_roots.enabled', false); Cc['@mozilla.org/security/x509certdb;1'].getService(Ci.nsIX509CertDB).addCertFromBase64(${JSON.stringify(trustedCert)}, 'CTu,CTu,CTu'); return true; })()`);
     await client.send('Addon:Install', { path: extension, temporary: true });
     const manifest = JSON.parse(await readFile(path.join(extension, 'manifest.json')));
     const id = manifest.browser_specific_settings.gecko.id;
@@ -172,7 +180,9 @@ async function test(kind) {
     const work = await mkdtemp(path.join(tmpdir(), `midori-proxy-${kind}-`));
     console.log(`${kind}: fixtures and browser logs: ${work}`);
     const sockets = new Set();
-    const tunneledPorts = new Set();
+    const tunneledPorts = new Map();
+    const routes = new Map();
+    const extraProxies = [];
     const hits = new Map();
     const requests = [];
     let rejectCredentials = false;
@@ -206,7 +216,7 @@ async function test(kind) {
             path: destination.pathname + destination.search, headers }, (response) => {
             res.writeHead(response.statusCode, response.headers); response.pipe(res);
         });
-        upstream.on('socket', (socket) => socket.once('connect', () => tunneledPorts.add(socket.localPort)));
+        upstream.on('socket', (socket) => socket.once('connect', () => tunneledPorts.set(socket.localPort, req.socket.localPort)));
         upstream.on('error', () => { if (!res.headersSent) res.writeHead(502); res.end(); });
         req.pipe(upstream);
     });
@@ -229,7 +239,7 @@ async function test(kind) {
         delete headers['proxy-authorization']; delete headers['proxy-connection'];
         const upstream = httpRequest({ host: targetHost, port: httpTargetPort, method: req.method,
             path: destination.pathname + destination.search, headers });
-        upstream.on('socket', (connection) => connection.once('connect', () => tunneledPorts.add(connection.localPort)));
+        upstream.on('socket', (connection) => connection.once('connect', () => tunneledPorts.set(connection.localPort, req.socket.localPort)));
         upstream.on('upgrade', (response, origin, first) => {
             sockets.add(origin); sockets.add(socket);
             const lines = Object.entries(response.headers).map(([key, value]) => `${key}: ${value}`).join('\r\n');
@@ -244,10 +254,25 @@ async function test(kind) {
         upstream.end();
     });
     try {
-        await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', `/CN=${targetHost}`,
-            '-addext', `subjectAltName=IP:${targetHost}`, '-keyout', path.join(work, 'key.pem'), '-out', path.join(work, 'cert.pem')]);
-        target.setSecureContext({ key: await readFile(path.join(work, 'key.pem')), cert: await readFile(path.join(work, 'cert.pem')) });
-        const record = (req) => ({ viaProxy: tunneledPorts.has(req.socket.remotePort), leakedProxyAuthorization: !!req.headers['proxy-authorization'] });
+        await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=Midori fixture CA',
+            '-addext', 'basicConstraints=critical,CA:TRUE', '-keyout', path.join(work, 'ca-key.pem'), '-out', path.join(work, 'ca.pem')]);
+        await run('openssl', ['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-subj', `/CN=${targetHost}`,
+            '-keyout', path.join(work, 'key.pem'), '-out', path.join(work, 'request.pem')]);
+        await writeFile(path.join(work, 'extensions.cnf'), `basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=IP:${targetHost},IP:127.0.0.1,IP:::1\n`);
+        await run('openssl', ['x509', '-req', '-in', path.join(work, 'request.pem'), '-CA', path.join(work, 'ca.pem'),
+            '-CAkey', path.join(work, 'ca-key.pem'), '-CAcreateserial', '-days', '1', '-extfile', path.join(work, 'extensions.cnf'), '-out', path.join(work, 'cert.pem')]);
+        const tlsOptions = { key: await readFile(path.join(work, 'key.pem')), cert: await readFile(path.join(work, 'cert.pem')) };
+        target.setSecureContext(tlsOptions);
+        const publicKey = await run('openssl', ['x509', '-in', path.join(work, 'cert.pem'), '-pubkey', '-noout']);
+        await writeFile(path.join(work, 'public.pem'), publicKey.stdout);
+        const spki = await run('openssl', ['pkey', '-pubin', '-in', path.join(work, 'public.pem'), '-outform', 'DER'], { encoding: 'buffer' });
+        await writeFile(path.join(work, 'spki.txt'), createHash('sha256').update(spki.stdout).digest('base64'));
+        await run('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=untrusted.invalid',
+            '-keyout', path.join(work, 'bad-key.pem'), '-out', path.join(work, 'bad-cert.pem')]);
+        const record = (req) => {
+            routes.set(req.url, tunneledPorts.get(req.socket.remotePort));
+            return { viaProxy: tunneledPorts.has(req.socket.remotePort), leakedProxyAuthorization: !!req.headers['proxy-authorization'] };
+        };
         const respond = (req, res) => {
             const viaProxy = tunneledPorts.has(req.socket.remotePort);
             hits.set(req.url, record(req));
@@ -275,7 +300,7 @@ async function test(kind) {
             const port = Number(requested.port);
             if (requested.hostname !== targetHost || ![target.address().port, httpTargetPort].includes(port)) { socket.destroy(); return; }
             const upstream = connect(port, targetHost, () => {
-                tunneledPorts.add(upstream.localPort);
+                tunneledPorts.set(upstream.localPort, socket.localPort);
                 socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
                 if (head.length) upstream.write(head);
                 socket.pipe(upstream); upstream.pipe(socket);
@@ -285,6 +310,17 @@ async function test(kind) {
         });
         const controlPort = await listen(control);
         const proxyPort = await listen(proxy);
+        const makeTlsProxy = async (options, host) => {
+            const server = httpsServer(options);
+            for (const event of ['request', 'connect', 'upgrade']) {
+                for (const handler of proxy.listeners(event)) server.on(event, handler);
+            }
+            extraProxies.push(server);
+            return listen(server, host);
+        };
+        const tlsProxyPort = await makeTlsProxy(tlsOptions);
+        const untrustedProxyPort = await makeTlsProxy({ key: await readFile(path.join(work, 'bad-key.pem')), cert: await readFile(path.join(work, 'bad-cert.pem')) });
+        const ipv6ProxyPort = await makeTlsProxy(tlsOptions, '::1');
         const targetPort = await listen(target);
         httpTargetPort = await listen(plainTarget);
         const controlUrl = `http://127.0.0.1:${controlPort}`;
@@ -296,12 +332,30 @@ async function test(kind) {
         const extension = path.join(work, 'extension');
         await writeFile(path.join(extension, 'probe.html'), '<!doctype html><html><head><meta charset="utf-8"></head><body>Proxy integration probe<script src="probe.js"></script></body></html>');
         await writeFile(path.join(extension, 'probe.js'), `
-            window.command = type => new Promise((resolve, reject) => chrome.runtime.sendMessage({type}, response => {
+            window.command = message => new Promise((resolve, reject) => chrome.runtime.sendMessage(typeof message === 'string' ? {type: message} : message, response => {
                 if (chrome.runtime.lastError || !response?.success) reject(new Error(chrome.runtime.lastError?.message || response?.error));
                 else resolve(response.data);
             }));
-            window.seed = () => chrome.storage.local.set({ access_token: 'fixture-token', token_expires_at: Date.now() + 3600000,
-                server: {active: {id: 'fixture', endpoint: '127.0.0.1', proxy_port: ${proxyPort}, proxy_scheme: 'http'}} });
+            window.seed = async () => {
+                const candidate = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+                const db = await new Promise((resolve, reject) => {
+                    const request = indexedDB.open('midori_vpn_keystore', 1);
+                    request.onupgradeneeded = () => request.result.createObjectStore('keys');
+                    request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+                });
+                const key = await new Promise((resolve, reject) => {
+                    const tx = db.transaction('keys', 'readwrite'); const store = tx.objectStore('keys');
+                    const request = store.get('token_encryption_key'); let selected = candidate;
+                    request.onsuccess = () => { if (request.result) selected = request.result; else store.add(candidate, 'token_encryption_key'); };
+                    tx.oncomplete = () => { db.close(); resolve(selected); }; tx.onabort = () => reject(tx.error);
+                });
+                const iv = crypto.getRandomValues(new Uint8Array(12));
+                const ciphertext = await crypto.subtle.encrypt({name: 'AES-GCM', iv}, key, new TextEncoder().encode('fixture-token'));
+                const b64 = data => btoa(String.fromCharCode(...new Uint8Array(data)));
+                await chrome.storage.local.set({access_token_enc: {iv: b64(iv), ciphertext: b64(ciphertext)}, token_expires_at: Date.now() + 3600000,
+                    settings: {fixturePreference: 'preserved'}, unrelated: 'preserved',
+                    server: {active: {id: 'fixture', endpoint: '127.0.0.1', proxy_port: ${proxyPort}, proxy_scheme: 'http'}}});
+            };
             window.expire = () => chrome.storage.local.set({token_expires_at: Date.now() + 1500});
         `);
         running = await startBrowser(kind, extension, work, log);
@@ -361,6 +415,47 @@ async function test(kind) {
         await visit('wss-page', true, true);
         await socketProbe('wss', 'connected', true);
         console.log(`${kind}: authenticated proxy route passed`);
+        const select = async (id, port, endpoint = '127.0.0.1') => {
+            await atProbe();
+            const server = {id, endpoint, proxy_port: port, proxy_scheme: 'https'};
+            await client.eval(`(() => { window.command({type: 'selectServer', server: ${JSON.stringify(server)}}).catch(() => {}); return true; })()`);
+            await client.navigate('about:blank');
+            await atProbe();
+            const snapshot = await until(async () => {
+                const value = await client.eval('window.command("getConnectionSnapshot")');
+                return value.effectiveServerId === id && value.configurationState === 'applied' ? value : null;
+            }, 'server change after initiator closes');
+            const result = { active: server, snapshot };
+            assert.equal(result.snapshot.effectiveServerId, id, JSON.stringify(result));
+            assert.equal(result.snapshot.blockingState, 'inactive');
+            assert.equal(result.snapshot.failureReason, null);
+            return result;
+        };
+        await select('tls-fixture', tlsProxyPort);
+        await visit('tls-proxy', true, true);
+        assert.equal(routes.get('/check-tls-proxy'), tlsProxyPort, 'Selection did not change the actual proxy');
+        await visit('tls-proxy-http', true, true, 'http');
+        await select('ipv6-fixture', ipv6ProxyPort, '[::1]:51820');
+        await visit('ipv6-proxy', true, true);
+        assert.equal(routes.get('/check-ipv6-proxy'), ipv6ProxyPort);
+        await select('untrusted-fixture', untrustedProxyPort);
+        await visit('untrusted-proxy-certificate', false);
+        await visit('untrusted-proxy-certificate-http', false, false, 'http');
+        assert.equal((await command('getConnectionSnapshot')).desiredState, 'on');
+        await select('tls-recovered', tlsProxyPort);
+        await visit('tls-recovered', true, true);
+        // Also cover legacy writers that update storage without a command.
+        await atProbe();
+        await client.eval(`chrome.storage.local.set({server: {active: {id: 'external-selection', endpoint: '127.0.0.1', proxy_port: ${proxyPort}, proxy_scheme: 'http'}}})`);
+        await client.navigate('about:blank');
+        await atProbe();
+        await until(async () => {
+            const snapshot = await client.eval('window.command("getConnectionSnapshot")');
+            return snapshot.effectiveServerId === 'external-selection' && snapshot.blockingState === 'inactive';
+        }, 'automatic server selection reapplication');
+        await visit('external-selection', true, true);
+        assert.equal(routes.get('/check-external-selection'), proxyPort);
+        console.log(`${kind}: server switching, TLS trust/rejection and IPv6 passed`);
         assert.ok(challenges > 0 && authenticated > 0, 'No authenticated 407 exchange observed');
         await visit('ws-failure-page', true, true, 'http');
         proxyOffline = true;
@@ -390,7 +485,15 @@ async function test(kind) {
         assert.equal(disconnected.blockingState, 'inactive');
         await visit('explicit-off', true, false);
         await visit('http-explicit-off', true, false, 'http');
-        console.log(`PASS ${kind}: HTTP/HTTPS/WS/WSS through an authenticated fixture proxy, CONNECT-only HTTP rejection, no direct fallback on failure/expiry, explicit release`);
+        await atProbe();
+        const loggedOut = await client.eval('window.command("logout")');
+        assert.equal(loggedOut.desiredState, 'off');
+        const storage = await client.eval('chrome.storage.local.get(null)');
+        assert.equal(storage.settings.fixturePreference, 'preserved');
+        assert.equal(storage.unrelated, 'preserved');
+        assert.equal(storage.access_token_enc, undefined);
+        assert.equal(storage.access_token, undefined);
+        console.log(`PASS ${kind}: encrypted session/logout, server switching, TLS trust/rejection, IPv6; HTTP/HTTPS/WS/WSS through an authenticated fixture proxy, CONNECT-only HTTP rejection, no direct fallback on failure/expiry, explicit release`);
     } catch (error) {
         console.error('Fixture proxy requests:', requests);
         const details = await readFile(path.join(work, 'browser.log'), 'utf8').catch(() => '');
@@ -403,6 +506,7 @@ async function test(kind) {
         for (const server of websocketServers) { for (const socket of server.clients) socket.terminate(); server.close(); }
         control.closeAllConnections(); target.closeAllConnections(); plainTarget.closeAllConnections(); proxy.closeAllConnections();
         control.close(); target.close(); plainTarget.close(); proxy.close();
+        for (const server of extraProxies) { server.closeAllConnections(); server.close(); }
         closeSync(log);
     }
 }

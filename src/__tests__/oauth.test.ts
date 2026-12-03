@@ -8,7 +8,7 @@ vi.mock('../utils/authentification', () => ({
 }));
 
 const { saveTokens } = vi.hoisted(() => ({ saveTokens: vi.fn() }));
-vi.mock('../lib/api', () => ({ saveTokens }));
+vi.mock('../lib/api', () => ({ saveTokens, getSessionGeneration: () => 0 }));
 
 const sessionStore: Record<string, any> = {};
 const chromeMock = {
@@ -82,7 +82,7 @@ describe('exchangeCode', () => {
 
         const ok = await exchangeCode(`${REDIRECT}?code=c&state=s`);
         expect(ok).toBe(true);
-        expect(saveTokens).toHaveBeenCalledWith('a', 'r', 60);
+        expect(saveTokens).toHaveBeenCalledWith('a', 'r', 60, 0);
         expect(chromeMock.storage.session.remove).toHaveBeenCalledWith(['pkce_state', 'pkce_verifier']);
     });
 });

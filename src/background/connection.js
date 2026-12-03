@@ -110,6 +110,29 @@ async function releaseConnection() {
 export const connectBrowser = () => serialize(applyConnection);
 export const disconnectBrowser = () => serialize(releaseConnection);
 
+export const selectServer = (active) => serialize(async () => {
+    if (!active?.id || !resolveProxyServer(active)) throw new Error('Invalid proxy server');
+    let snapshot = await read();
+    if (snapshot.desiredState === 'on') {
+        snapshot = await holdTraffic(snapshot, 'server_changed');
+        if (snapshot.blockingState !== 'active') throw new Error('Could not protect server transition');
+    }
+    const { server } = await browser.storage.local.get('server');
+    await browser.storage.local.set({ server: { ...server, active } });
+    if (snapshot.desiredState === 'on') snapshot = await applyConnection();
+    return { active, snapshot };
+});
+
+export const reconcileServerSelection = () => serialize(async () => {
+    const snapshot = await read();
+    if (snapshot.desiredState !== 'on') return snapshot;
+    const { server } = await browser.storage.local.get('server');
+    if (snapshot.effectiveServerId === server?.active?.id &&
+        sameProxy(snapshot.appliedProxy, resolveProxyServer(server?.active))) return snapshot;
+    await holdTraffic(snapshot, 'server_changed');
+    return applyConnection();
+});
+
 export const initializeConnection = () => serialize(async () => {
     const snapshot = await read();
     if (snapshot.desiredState === 'on') {

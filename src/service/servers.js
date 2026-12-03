@@ -1,8 +1,9 @@
 import { api } from '../lib/api';
 import log from '../utils/logger.js';
+import { resolveProxyServer } from '../utils/proxy-routing';
 
 // Background-only thin cache for the server list. Storage persistence of the
-// active server is owned by the Pinia chromeStoragePlugin on the popup side;
+// active server is owned by the background connection controller;
 // this module never writes to chrome.storage.
 class ServerManager {
     __serversCache;
@@ -54,7 +55,7 @@ class ServerManager {
 
             if (Array.isArray(servers) && servers.length > 0) {
                 const proxyServers = servers.filter((server) =>
-                    server?.supports_proxy !== false && Number(server?.proxy_port || 0) > 0
+                    server?.proxy_port != null && resolveProxyServer(server)
                 );
                 log.diag('servers', 'fetched', {
                     total,
@@ -98,6 +99,11 @@ class ServerManager {
     getServers() {
         return this.__serversCache;
     };
+
+    clearCache() {
+        this.__serversCache = { servers: null, active: null, meta: { total: 0, eligibleProxy: 0, source: 'init', error: null } };
+        this.__lastFetch = 0;
+    }
 };
 
 const serverManager = new ServerManager();

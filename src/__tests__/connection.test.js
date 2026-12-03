@@ -168,4 +168,57 @@ describe('background connection snapshot', () => {
         mocks.validate.mockResolvedValue({ ok: false, error: 'Login session expired' });
         expect(await controller.initializeConnection()).toMatchObject({ desiredState: 'on', blockingState: 'active', failureReason: 'auth_required' });
     });
+
+    it('selects a server while off without enabling the proxy', async () => {
+        const result = await controller.selectServer({ ...selected, id: 'server-2' });
+        expect(result.active.id).toBe('server-2');
+        expect(result.snapshot.desiredState).toBe('off');
+        expect(mocks.enable).not.toHaveBeenCalled();
+    });
+
+    it('blocks before persisting a selection and applies its verified proxy before releasing traffic', async () => {
+        await controller.connectBrowser();
+        const second = { ...selected, id: 'server-2', endpoint: '[2001:db8::1]:51820', proxy_port: 8443 };
+        const nextProxy = { host: '2001:db8::1', port: 8443, scheme: 'https' };
+        mocks.validate.mockResolvedValue({ ok: true, proxy: nextProxy });
+        mocks.enable.mockImplementation(async (applied) => {
+            expect(mocks.data.store.blockingState).toBe('active');
+            expect(mocks.data.server.active).toEqual(second);
+            expect(applied).toEqual(nextProxy);
+            return true;
+        });
+        const { snapshot } = await controller.selectServer(second);
+        expect(snapshot).toMatchObject({ effectiveServerId: 'server-2', appliedProxy: nextProxy, blockingState: 'inactive', failureReason: null });
+        expect(snapshot.verification.status).toBe('unverified');
+    });
+
+    it('reapplies external storage selection changes and ignores list-only updates', async () => {
+        await controller.connectBrowser();
+        mocks.data.server.active = { ...selected, id: 'server-2' };
+        expect(await controller.reconcileServerSelection()).toMatchObject({ effectiveServerId: 'server-2', failureReason: null });
+        await controller.reconcileServerSelection();
+        expect(mocks.enable).toHaveBeenCalledTimes(2);
+    });
+
+    it('keeps the previous effective endpoint blocked when the new server fails', async () => {
+        await controller.connectBrowser();
+        mocks.enable.mockResolvedValue(false);
+        const { snapshot } = await controller.selectServer({ ...selected, id: 'server-2' });
+        expect(snapshot).toMatchObject({ effectiveServerId: 'server-1', desiredState: 'on', blockingState: 'active', failureReason: 'proxy_conflict' });
+    });
+
+    it('serializes selection with an explicit disconnect', async () => {
+        await controller.connectBrowser();
+        const [, snapshot] = await Promise.all([
+            controller.selectServer({ ...selected, id: 'server-2' }), controller.disconnectBrowser(),
+        ]);
+        expect(snapshot).toMatchObject({ desiredState: 'off', appliedProxy: null, blockingState: 'inactive' });
+    });
+
+    it('rejects invalid selections without touching the current route', async () => {
+        await controller.connectBrowser();
+        await expect(controller.selectServer({ ...selected, proxy_port: 65536 })).rejects.toThrow('Invalid proxy server');
+        expect(mocks.data.server.active).toEqual(selected);
+        expect(mocks.enable).toHaveBeenCalledTimes(1);
+    });
 });

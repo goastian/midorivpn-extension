@@ -36,26 +36,20 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-async function getStoredKey(): Promise<CryptoKey | null> {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.get(KEY_ID);
-    req.onsuccess = () => resolve((req.result as CryptoKey | undefined) ?? null);
-    req.onerror = () => reject(req.error);
-    tx.oncomplete = () => db.close();
-  });
-}
-
-async function putStoredKey(key: CryptoKey): Promise<void> {
+async function loadOrCreateKey(): Promise<CryptoKey> {
+  const candidate = await generateKey();
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    const req = store.put(key, KEY_ID);
-    req.onerror = () => reject(req.error);
-    tx.oncomplete = () => { db.close(); resolve(); };
+    const request = store.get(KEY_ID);
+    let selected = candidate;
+    request.onsuccess = () => {
+      if (request.result) selected = request.result;
+      else store.add(candidate, KEY_ID);
+    };
+    tx.oncomplete = () => { db.close(); resolve(selected); };
+    tx.onabort = tx.onerror = () => { db.close(); reject(tx.error || new Error('Keystore transaction failed')); };
   });
 }
 
@@ -69,20 +63,10 @@ async function generateKey(): Promise<CryptoKey> {
 
 async function getOrCreateKey(): Promise<CryptoKey> {
   if (keyPromise) return keyPromise;
-  keyPromise = (async () => {
-    try {
-      const existing = await getStoredKey();
-      if (existing) return existing;
-    } catch {
-      // fall through and try to create a new one
-    }
-    const key = await generateKey();
-    try { await putStoredKey(key); }
-    catch (err) {
-      log.warn('crypto', 'failed to persist key:', (err as Error)?.message || err);
-    }
-    return key;
-  })();
+  keyPromise = loadOrCreateKey().catch((error) => {
+    keyPromise = null;
+    throw error;
+  });
   return keyPromise;
 }
 
@@ -141,8 +125,9 @@ async function tryLegacyDecrypt(encryptedData: EncryptedData): Promise<string | 
 }
 
 export async function purgeLegacyKeyMaterial(): Promise<void> {
-  await new Promise<void>((resolve) => {
-    chrome.storage.local.remove([LEGACY_SALT_KEY, LEGACY_INSTALL_KEY], () => resolve());
+  await new Promise<void>((resolve, reject) => {
+    chrome.storage.local.remove([LEGACY_SALT_KEY, LEGACY_INSTALL_KEY], () => chrome.runtime?.lastError
+      ? reject(new Error(chrome.runtime.lastError.message)) : resolve());
   });
 }
 

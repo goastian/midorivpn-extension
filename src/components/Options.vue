@@ -42,6 +42,20 @@
 
                 <div class="divider"></div>
 
+                <div class="dialog-main column ga-xs">
+                    <label class="menu-item row items-center ga-sm">
+                        <input type="checkbox" :checked="settings.preferences.webRtcProtection" :disabled="settings.busy" @change="changePrivacy('webRtcProtection', $event)">
+                        <span>Restrict WebRTC UDP</span>
+                    </label>
+                    <small>May affect calls. Does not certify absence of IP leaks.</small>
+                    <small v-if="settings.preferences.webRtcProtection" role="status">{{ settings.effective.webRtcProtection?.applied ? 'WebRTC policy applied' : 'WebRTC policy unavailable or controlled elsewhere' }}</small>
+                    <label class="menu-item row items-center ga-sm">
+                        <input type="checkbox" :checked="settings.preferences.reducePrediction" :disabled="settings.busy" @change="changePrivacy('reducePrediction', $event)">
+                        <span>Reduce network prediction</span>
+                    </label>
+                    <small v-if="settings.preferences.reducePrediction" role="status">{{ settings.effective.reducePrediction?.applied ? 'Prediction disabled' : 'Prediction setting unavailable or controlled elsewhere' }}</small>
+                </div>
+                <div class="divider"></div>
                 <div class="dialog-footer">
                     <button type="button" class="logout-btn row items-center ga-sm" @click="logout">
                         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -58,6 +72,7 @@
 </template>
 
 <script>
+import useSettingsStore from '../stores/useSettingsStore.js';
 import Auth from '../utils/authentification.ts';
 import log from '../utils/logger.js';
 import useNotificationStore from '../stores/useNotificationStore.js';
@@ -65,6 +80,7 @@ import useNotificationStore from '../stores/useNotificationStore.js';
 export default {
     data() {
         return {
+            settings: useSettingsStore(),
             show: false,
             user: {},
         }
@@ -87,6 +103,7 @@ export default {
     },
 
     mounted() {
+        this.settings.load().catch(error => log.warn('settings', error.message));
         this._clickOutside = (e) => {
             if (!this.$refs.root?.contains(e.target)) {
                 this.show = false;
@@ -100,6 +117,13 @@ export default {
     },
 
     methods: {
+        async changePrivacy(key, event) {
+            try { await this.settings.update({ [key]: event.target.checked }); }
+            catch (error) {
+                useNotificationStore().add({ type: 'error', title: 'Privacy setting failed', description: error.message });
+                await this.settings.load().catch(() => {});
+            }
+        },
         closeMenu() {
             this.show = false;
             this.$refs.trigger?.focus();
@@ -144,7 +168,7 @@ export default {
 .menu-btn { width: 34px; height: 34px; border: 1px solid var(--line); background: var(--paper); color: var(--link); border-radius: 50%; display: grid; place-items: center; }
 .menu-btn:hover, .menu-btn.active { border-color: #93baa5; background: var(--mint-soft); }
 .avatar-circle { width: 100%; height: 100%; border-radius: inherit; background: var(--mint); color: var(--button); font-size: 12px; font-weight: 600; display: grid; place-items: center; }
-.dialog { position: absolute; width: 258px; max-width: calc(100vw - 40px); background: var(--paper); top: 46px; right: 0; box-shadow: var(--shadow-menu); z-index: var(--layer-menu); border-radius: 16px; border: 1px solid var(--line); overflow: hidden; transform-origin: top right; }
+.dialog { position: absolute; width: 258px; max-width: calc(100vw - 40px); background: var(--paper); top: 46px; right: 0; box-shadow: var(--shadow-menu); z-index: var(--layer-menu); border-radius: 16px; border: 1px solid var(--line); max-height: calc(100vh - 96px); overflow-y: auto; transform-origin: top right; }
 .dialog-header { padding: 18px 16px 14px; background: var(--mint-soft); gap: 12px; }
 .avatar-large { width: 36px; height: 36px; border-radius: 12px; background: var(--mint); color: var(--button); font-size: 15px; font-weight: 600; flex-shrink: 0; }
 .user-meta { min-width: 0; flex: 1; }

@@ -75,7 +75,7 @@ describe('proxy authentication', () => {
     it('blocks instead of opening direct when there is no usable session', async () => {
         getToken.mockResolvedValue(null);
         expect(await handler(challenge)).toEqual({ cancel: true });
-        await vi.waitFor(() => expect(onFailure).toHaveBeenCalledWith('auth_required'));
+        await vi.waitFor(() => expect(onFailure).toHaveBeenCalledWith('proxy_auth_failed'));
     });
 });
 

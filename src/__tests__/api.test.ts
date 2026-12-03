@@ -7,6 +7,7 @@ let data: Record<string, any>;
 let session: Record<string, any>;
 let api: typeof import('../lib/api');
 let fetchMock: ReturnType<typeof vi.fn>;
+const proxyResponse = (token: string) => ({ ok: true, data: { proxy_token: token, expires_in: 300, session_id: data.proxy_session_id, audience: 'midori-proxy', scope: 'proxy:connect', proxy_endpoints: [{ server_id: 'chosen', host: 'proxy.test', port: 8888 }] } });
 const encrypted = (token: string) => ({ ciphertext: `sealed:${token}`, iv: 'fixture' });
 const response = (value: any, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers });
 const deferred = <T>() => {
@@ -18,7 +19,7 @@ const deferred = <T>() => {
 beforeEach(async () => {
     vi.resetModules();
     vi.resetAllMocks();
-    data = { settings: { theme: 'dark' }, server: { active: { id: 'chosen' } }, unrelated: 42 };
+    data = { store: { effectiveServerId: 'chosen', appliedProxy: {host: 'proxy.test', port: 8888} }, settings: { theme: 'dark' }, server: { active: { id: 'chosen' } }, unrelated: 42 };
     session = {};
     const area = (source: Record<string, any>) => ({
         get: vi.fn((keys: string[], cb: (value: any) => void) => cb(Object.fromEntries(keys.filter(k => k in source).map(k => [k, source[k]])))),
@@ -50,7 +51,7 @@ describe('secure session persistence', () => {
         mocks.encrypt.mockRejectedValueOnce(new Error('Keystore unavailable'));
         data.access_token = 'legacy'; data.refresh_token_enc = encrypted('old');
         await expect(api.saveTokens('secret', 'refresh-secret', 60)).rejects.toThrow('securely save');
-        expect(data).toEqual({ settings: { theme: 'dark' }, server: { active: { id: 'chosen' } }, unrelated: 42 });
+        expect(data).toEqual({ store: { effectiveServerId: 'chosen', appliedProxy: {host: 'proxy.test', port: 8888} }, settings: { theme: 'dark' }, server: { active: { id: 'chosen' } }, unrelated: 42 });
         expect(chrome.storage.local.set).not.toHaveBeenCalled();
     });
 
@@ -74,15 +75,15 @@ describe('secure session persistence', () => {
         await api.saveTokens('access', 'refresh', 3600);
         data.pkce_state = 'pending'; data.pkce_verifier = 'secret';
         session.pkce_state = 'pending'; session.pkce_verifier = 'secret';
-        fetchMock.mockResolvedValueOnce(response({ ok: true, data: { proxy_token: 'proxy-a', expires_in: 900 } }));
-        expect(await api.getProxyScopedToken()).toBe('proxy-a');
+        fetchMock.mockImplementationOnce(async () => response(proxyResponse('mpx_proxy-a')));
+        expect(await api.getProxyScopedToken()).toBe('mpx_proxy-a');
         await api.clearTokens();
         expect(data).not.toHaveProperty('pkce_verifier');
         expect(session).not.toHaveProperty('pkce_verifier');
         expect(await api.getProxyScopedToken()).toBeNull();
         await api.saveTokens('new-access', 'new-refresh', 3600);
-        fetchMock.mockResolvedValueOnce(response({ ok: true, data: { proxy_token: 'proxy-b', expires_in: 900 } }));
-        expect(await api.getProxyScopedToken()).toBe('proxy-b');
+        fetchMock.mockImplementationOnce(async () => response(proxyResponse('mpx_proxy-b')));
+        expect(await api.getProxyScopedToken()).toBe('mpx_proxy-b');
         expect(data.settings.theme).toBe('dark');
         expect(data.server.active.id).toBe('chosen');
     });

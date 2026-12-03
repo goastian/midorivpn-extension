@@ -39,9 +39,9 @@ export function createProxyAuthHandler({ readSnapshot, getToken, refreshToken, o
                 }
                 if (refreshing) await refreshing;
             }
-            const token = await getToken();
+            const token = await getToken(snapshot);
             if (timedOut) return { cancel: true };
-            if (!token) return failure('auth_required');
+            if (!token) return failure('proxy_auth_failed');
             const current = normalizeConnectionSnapshot(await readSnapshot());
             if (timedOut || !sameRoute(current, details) || current.configurationId !== snapshot.configurationId ||
                 current.failureReason || current.blockingState === 'active') return { cancel: true };

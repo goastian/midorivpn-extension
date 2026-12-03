@@ -4,6 +4,8 @@
  */
 
 import { encryptToken, decryptToken, purgeLegacyKeyMaterial } from '../utils/crypto-utils';
+import { parseEndpointHost } from '../utils/proxy-routing';
+import type { ConnectionSnapshot } from '../utils/connection-state';
 import { parseRetryAfterMs } from '../utils/http';
 // @ts-expect-error untyped JS module
 import log from '../utils/logger.js';
@@ -131,7 +133,7 @@ function storageRemove(keys: string[]): Promise<void> {
     });
 }
 
-const SESSION_KEYS = ['access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc',
+const SESSION_KEYS = ['proxy_session_id', 'access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc',
     'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey', 'pkce_state', 'pkce_verifier'];
 
 async function getTokens(): Promise<StoredTokens> {
@@ -172,12 +174,11 @@ async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?
             assertSession(generation);
             data.token_expires_at = expiresIn && Number.isFinite(expiresIn) && expiresIn > 0
                 ? Date.now() + expiresIn * 1000 : null;
-            await storageRemove(['access_token', 'refresh_token', ...(!refreshToken ? ['refresh_token_enc'] : [])]);
+            await storageRemove([...(expectedGeneration === undefined ? ['proxy_session_id'] : []), 'access_token', 'refresh_token', ...(!refreshToken ? ['refresh_token_enc'] : [])]);
             assertSession(generation);
             await storageSet(data);
             assertSession(generation);
             await purgeLegacyKeyMaterial();
-            invalidateProxyTokenCache();
         } catch (error) {
             if (error instanceof SessionChangedError) throw error;
             if (generation === sessionGeneration) {
@@ -187,6 +188,14 @@ async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?
             throw new TokenPersistenceError('Could not securely save session. Sign in again.', { cause: error });
         }
     });
+}
+
+export async function revokeProxySession(): Promise<void> {
+    const { proxy_session_id: id } = await storageGet(['proxy_session_id']);
+    if (!id) return;
+    await request(`/api/v1/control/proxy-sessions/${encodeURIComponent(id)}`, { method: 'DELETE', signal: AbortSignal.timeout(5000) });
+    invalidateProxyTokenCache();
+    await storageRemove(['proxy_session_id']);
 }
 
 async function clearTokens(): Promise<void> {
@@ -574,50 +583,70 @@ export const meshApi = {
 export interface ProxyCredentialsResponse {
     proxy_token: string;
     expires_in: number;
-    proxy_endpoints: Array<{
-        host: string;
-        port: number;
-        country_code: string;
-        location: string;
-    }>;
+    session_id: string;
+    audience: string;
+    scope: string;
+    proxy_endpoints: Array<{ server_id: string; host: string; port: number }>;
 }
 
 let cachedProxyToken: string | null = null;
 let proxyTokenExpiresAt = 0;
+let proxyTokenServerID: string | null = null;
+let proxyTokenEpoch = 0;
+let proxyTokenRequest: { key: string; promise: Promise<string | null> } | null = null;
 
 export function invalidateProxyTokenCache(): void {
     cachedProxyToken = null;
     proxyTokenExpiresAt = 0;
+    proxyTokenServerID = null;
+    proxyTokenEpoch += 1;
+    proxyTokenRequest = null;
 }
 
-export async function getProxyScopedToken(): Promise<string | null> {
+export async function getProxyScopedToken(snapshot?: ConnectionSnapshot): Promise<string | null> {
     const generation = sessionGeneration;
+    const stored = await storageGet(['store', 'proxy_session_id']);
+    const route = snapshot ?? stored.store;
+    const serverID = route?.effectiveServerId;
+    if (!serverID || !route?.appliedProxy) return null;
     const accessToken = await ensureValidAccessToken();
-    if (!accessToken || generation !== sessionGeneration) {
-        invalidateProxyTokenCache();
-        return null;
-    }
-    const now = Date.now();
-    // Cache and reuse if more than 2 minutes of validity remain
-    if (cachedProxyToken && proxyTokenExpiresAt > now + 2 * 60 * 1000) {
-        return cachedProxyToken;
-    }
-
-    try {
-        const res = await request<ProxyCredentialsResponse>('/api/v1/control/proxy-credentials', {
-            method: 'POST',
+    if (!accessToken || generation !== sessionGeneration) return null;
+    const epoch = proxyTokenEpoch;
+    const key = `${generation}:${epoch}:${serverID}`;
+    if (cachedProxyToken && proxyTokenServerID === serverID && proxyTokenExpiresAt > Date.now() + 30_000) return cachedProxyToken;
+    if (proxyTokenRequest?.key === key) return proxyTokenRequest.promise;
+    const acquire = async (): Promise<string | null> => {
+        const id = await mutateTokens(async () => {
+            assertSession(generation);
+            const current = await storageGet(['proxy_session_id']);
+            if (current.proxy_session_id) return current.proxy_session_id;
+            const created = crypto.randomUUID();
+            await storageSet({ proxy_session_id: created });
+            assertSession(generation);
+            return created;
         });
-        if (generation !== sessionGeneration) return null;
-        if (res && res.proxy_token) {
-            cachedProxyToken = res.proxy_token;
-            proxyTokenExpiresAt = now + (res.expires_in || 900) * 1000;
-            return cachedProxyToken;
-        }
-    } catch (e) {
-        log.warn('api', 'failed to fetch scoped proxy token, falling back to access token', e);
-    }
-
-    return generation === sessionGeneration ? accessToken : null;
+        const startedAt = Date.now();
+        const res = await request<ProxyCredentialsResponse>('/api/v1/control/proxy-credentials', {
+            method: 'POST', body: JSON.stringify({ session_id: id, server_id: serverID }),
+            signal: AbortSignal.timeout(7000),
+        });
+        if (generation !== sessionGeneration || epoch !== proxyTokenEpoch) return null;
+        if (!res?.proxy_token?.startsWith('mpx_') || res.session_id !== id || res.audience !== 'midori-proxy' ||
+            res.scope !== 'proxy:connect' || !Number.isInteger(res.expires_in) || res.expires_in < 1 || res.expires_in > 300 ||
+            !res.proxy_endpoints?.some(endpoint => endpoint.server_id === serverID &&
+                parseEndpointHost(endpoint.host) === route.appliedProxy.host && endpoint.port === route.appliedProxy.port)) return null;
+        cachedProxyToken = res.proxy_token;
+        proxyTokenServerID = serverID;
+        proxyTokenExpiresAt = startedAt + res.expires_in * 1000;
+        return cachedProxyToken;
+    };
+    const promise = acquire().catch(() => {
+        log.warn('api', 'scoped proxy credentials unavailable');
+        return null;
+    });
+    proxyTokenRequest = { key, promise };
+    try { return await promise; }
+    finally { if (proxyTokenRequest?.promise === promise) proxyTokenRequest = null; }
 }
 
 export {

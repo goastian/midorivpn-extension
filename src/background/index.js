@@ -1,7 +1,8 @@
+import { createBrowserSettingsController } from './browser-settings';
 import browser from 'webextension-polyfill';
 import badge from '../utils/badge.js';
 import { handleProxy, debugProxyState } from '../utils/proxy';
-import { ensureValidAccessToken, refreshAccessToken, getRefreshAlarmTimestamp, getNextRefreshAttemptTimestamp, clearTokens, getProxyScopedToken, invalidateProxyTokenCache } from '../lib/api';
+import { ensureValidAccessToken, revokeProxySession, getRefreshAlarmTimestamp, getNextRefreshAttemptTimestamp, clearTokens, getProxyScopedToken, invalidateProxyTokenCache } from '../lib/api';
 import serverManager from '../service/servers.js';
 import user from '../service/User.js';
 import Token from '../utils/token.ts';
@@ -115,7 +116,12 @@ async function syncTokenSession(forceRefresh = false) {
   return token;
 }
 
+const browserSettings = createBrowserSettingsController(browser);
+browserSettings.initialize().catch(() => log.warn('settings', 'Could not apply browser privacy preferences'));
+
 const handlers = {
+  getBrowserSettings: () => browserSettings.get(),
+  updateBrowserSettings: (msg) => browserSettings.update(msg.patch),
   getConnectionSnapshot: async () => {
     await connectionReady;
     return checkAppliedConnection();
@@ -136,6 +142,7 @@ const handlers = {
     await connectionReady;
     const snapshot = await disconnectBrowser();
     if (snapshot.failureReason) throw new Error('Could not release browser proxy settings');
+    await revokeProxySession();
     await clearTokens();
     user.clearCache();
     serverManager.clearCache();
@@ -207,7 +214,6 @@ const proxyAuthHandler = createProxyAuthHandler({
   getToken: getProxyScopedToken,
   refreshToken: async () => {
     invalidateProxyTokenCache();
-    await refreshAccessToken();
     scheduleTokenRefresh().catch((error) => log.warn('auth', error));
   },
   onFailure: (reason) => reason === 'auth_required' ? markSessionExpired() : invalidateConnection(reason),

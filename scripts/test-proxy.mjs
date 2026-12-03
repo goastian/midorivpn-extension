@@ -51,7 +51,8 @@ class CDP {
     send(method, params = {}) {
         return new Promise((resolve, reject) => {
             const id = ++this.sequence;
-            this.pending.set(id, { resolve, reject });
+            const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} command timed out`)); }, 30000);
+            this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
             this.ws.send(JSON.stringify({ id, method, params }));
         });
     }
@@ -100,7 +101,8 @@ class Marionette {
     send(method, params = {}) {
         return new Promise((resolve, reject) => {
             const id = ++this.sequence;
-            this.pending.set(id, { resolve, reject });
+            const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`${method} command timed out`)); }, 30000);
+            this.pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
             const data = JSON.stringify([0, id, method, params]);
             this.socket.write(`${Buffer.byteLength(data)}:${data}`);
         });
@@ -162,7 +164,7 @@ async function startBrowser(kind, extension, work, log) {
     }), 'Firefox Marionette');
     const client = new Marionette(socket);
     await client.ready;
-    await client.send('WebDriver:NewSession', { acceptInsecureCerts: false });
+    await client.send('WebDriver:NewSession', { capabilities: { alwaysMatch: { acceptInsecureCerts: false, pageLoadStrategy: 'none' } } });
     await client.send('WebDriver:SetTimeouts', { pageLoad: 10000, script: 10000 });
     await client.send('Marionette:SetContext', { value: 'chrome' });
     const trustedCert = (await readFile(path.join(work, 'ca.pem'), 'utf8')).replace(/-----[^-]+-----|\s/g, '');
@@ -195,8 +197,33 @@ async function test(kind) {
     const targetHost = globalThis.process.env.PROXY_TEST_TARGET_HOST || Object.values(networkInterfaces()).flat().find((address) => address?.family === 'IPv4' && !address.internal)?.address;
     assert.ok(targetHost, 'A local IPv4 interface is required for the destination fixture');
     const log = openSync(path.join(work, 'browser.log'), 'w');
-    const control = httpServer((_req, res) => { res.writeHead(404); res.end(); });
-    const authorized = (req) => !rejectCredentials && req.headers['proxy-authorization'] === `Basic ${Buffer.from('midorivpn:fixture-token').toString('base64')}`;
+    let credentialsUnavailable = false;
+    let credentialRequests = 0;
+    const control = httpServer(async (req, res) => {
+        if (req.url === '/api/v1/control/proxy-credentials' && req.method === 'POST') {
+            credentialRequests++;
+            assert.equal(req.headers.authorization, 'Bearer fixture-token');
+            let body = ''; for await (const chunk of req) body += chunk;
+            const payload = JSON.parse(body);
+            assert.ok(payload.session_id);
+            if (credentialsUnavailable) { res.writeHead(503); res.end(); return; }
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ ok: true, data: { proxy_token: `mpx_fixture-scoped-${credentialEndpoints.get(payload.server_id)}`, expires_in: 300,
+                session_id: payload.session_id, audience: 'midori-proxy', scope: 'proxy:connect',
+                proxy_endpoints: [{ server_id: payload.server_id, host: payload.server_id.includes('ipv6') ? '::1' : '127.0.0.1',
+                    port: credentialEndpoints.get(payload.server_id) }] } }));
+            return;
+        }
+        if (req.url.startsWith('/api/v1/control/proxy-sessions/') && req.method === 'DELETE') {
+            res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ ok: true, data: { revoked: true } })); return;
+        }
+        res.writeHead(404); res.end();
+    });
+    const credentialEndpoints = new Map();
+    const authorized = (req) => {
+        assert.notEqual(req.headers['proxy-authorization'], `Basic ${Buffer.from('midorivpn:fixture-token').toString('base64')}`, 'general access token leaked to proxy');
+        return !rejectCredentials && req.headers['proxy-authorization'] === `Basic ${Buffer.from(`midorivpn:mpx_fixture-scoped-${req.socket.localPort}`).toString('base64')}`;
+    };
     const proxy = httpServer((req, res) => {
         requests.push(`${req.method} ${req.url}`);
         if (proxyOffline) { req.socket.destroy(); return; }
@@ -321,6 +348,7 @@ async function test(kind) {
         const tlsProxyPort = await makeTlsProxy(tlsOptions);
         const untrustedProxyPort = await makeTlsProxy({ key: await readFile(path.join(work, 'bad-key.pem')), cert: await readFile(path.join(work, 'bad-cert.pem')) });
         const ipv6ProxyPort = await makeTlsProxy(tlsOptions, '::1');
+        credentialEndpoints.set('fixture', proxyPort);
         const targetPort = await listen(target);
         httpTargetPort = await listen(plainTarget);
         const controlUrl = `http://127.0.0.1:${controlPort}`;
@@ -393,6 +421,16 @@ async function test(kind) {
             if (allowed) assert.deepEqual(hits.get(pathname), { viaProxy: true, leakedProxyAuthorization: false });
         };
         await atProbe(); await client.eval('window.seed()');
+        for (const setting of ['webRtcProtection', 'reducePrediction']) {
+            const applied = await command({type: 'updateBrowserSettings', patch: {[setting]: true}});
+            assert.equal(applied.preferences[setting], true);
+            assert.equal(applied.effective[setting].applied, true, JSON.stringify(applied));
+            assert.equal((await command('getBrowserSettings')).effective[setting].applied, true);
+            const cleared = await command({type: 'updateBrowserSettings', patch: {[setting]: false}});
+            assert.equal(cleared.effective[setting].applied, false);
+            assert.notEqual(cleared.effective[setting].levelOfControl, 'controlled_by_this_extension');
+        }
+        console.log(`${kind}: privacy setting apply, effective value, persistence and release passed`);
         await visit('off', true, false);
         console.log(`${kind}: direct baseline passed`);
         await atProbe();
@@ -414,9 +452,11 @@ async function test(kind) {
         await socketProbe('ws', 'connected', true);
         await visit('wss-page', true, true);
         await socketProbe('wss', 'connected', true);
-        console.log(`${kind}: authenticated proxy route passed`);
+        assert.ok(credentialRequests > 0, 'scoped credential endpoint was used');
+        console.log(`${kind}: scoped authentication and protocol routing passed`);
         const select = async (id, port, endpoint = '127.0.0.1') => {
             await atProbe();
+            credentialEndpoints.set(id, port);
             const server = {id, endpoint, proxy_port: port, proxy_scheme: 'https'};
             await client.eval(`(() => { window.command({type: 'selectServer', server: ${JSON.stringify(server)}}).catch(() => {}); return true; })()`);
             await client.navigate('about:blank');
@@ -444,6 +484,7 @@ async function test(kind) {
         assert.equal((await command('getConnectionSnapshot')).desiredState, 'on');
         await select('tls-recovered', tlsProxyPort);
         await visit('tls-recovered', true, true);
+        credentialEndpoints.set('external-selection', proxyPort);
         // Also cover legacy writers that update storage without a command.
         await atProbe();
         await client.eval(`chrome.storage.local.set({server: {active: {id: 'external-selection', endpoint: '127.0.0.1', proxy_port: ${proxyPort}, proxy_scheme: 'http'}}})`);
@@ -475,7 +516,33 @@ async function test(kind) {
         await visit('expired', false);
         await visit('http-expired', false, false, 'http');
         await atProbe(); await client.eval('window.seed()');
-        await command('connectBrowser');
+        for (const setting of ['webRtcProtection', 'reducePrediction']) {
+            const applied = await command({type: 'updateBrowserSettings', patch: {[setting]: true}});
+            assert.equal(applied.preferences[setting], true);
+            assert.equal(applied.effective[setting].applied, true, JSON.stringify(applied));
+            assert.equal((await command('getBrowserSettings')).effective[setting].applied, true);
+            const cleared = await command({type: 'updateBrowserSettings', patch: {[setting]: false}});
+            assert.equal(cleared.effective[setting].applied, false);
+            assert.notEqual(cleared.effective[setting].levelOfControl, 'controlled_by_this_extension');
+        }
+        console.log(`${kind}: privacy setting apply, effective value, persistence and release passed`);
+        console.log(`${kind}: testing unavailable scoped credential issuer`);
+        credentialsUnavailable = true;
+        const freshProxyPort = await makeTlsProxy(tlsOptions);
+        await select('credentials-down', freshProxyPort);
+        console.log(`${kind}: fresh proxy endpoint applied`);
+        for (const socket of [...sockets]) socket.destroy();
+        console.log(`${kind}: old proxy sockets closed`);
+        await visit('credentials-unavailable', false);
+        await until(async () => {
+            const snapshot = await command('getConnectionSnapshot');
+            return snapshot.failureReason === 'proxy_auth_failed' && snapshot.blockingState === 'active';
+        }, 'scoped credential issuer failure blocks requests');
+        await visit('http-credentials-unavailable', false, false, 'http');
+        console.log(`${kind}: unavailable issuer blocked; testing recovery`);
+        credentialsUnavailable = false;
+        await select('credentials-recovered', freshProxyPort);
+        await visit('credentials-recovered', true, true);
         rejectCredentials = true;
         for (const socket of sockets) socket.destroy();
         await visit('bad-credentials', false);

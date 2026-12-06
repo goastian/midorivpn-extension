@@ -1,6 +1,6 @@
 import { defineStore } from "pinia";
-import serverManager from '../service/servers.js';
 import log from '../utils/logger.js';
+import { resolveProxyServer } from '../utils/proxy-routing';
 import useConnectionStore from './useStore.js';
 
 function sendBackgroundMessage(message) {
@@ -19,9 +19,7 @@ function sendBackgroundMessage(message) {
     });
 }
 
-function loadServersFromBackground() {
-    return sendBackgroundMessage({ type: 'loadServers' });
-}
+const pendingLoads = new WeakMap();
 
 const useServerStore = defineStore('server', {
     state: () => ({
@@ -33,42 +31,41 @@ const useServerStore = defineStore('server', {
     }),
 
     actions: {
-        async loadServers() {
+        loadServers() {
+            if (pendingLoads.has(this)) return pendingLoads.get(this);
             this.serversLoading = true;
-            const applyResult = async (result) => {
-                if (!result?.servers) return;
-                this.servers = result.servers;
-                this.serversMeta = result.meta || null;
-                const { server } = await chrome.storage.local.get('server');
-                this.active = server?.active || null;
-                // Pick a sensible default active server when none is set or
-                // the previously-active one is no longer in the proxy list.
-                const stillValid = this.active && result.servers.some((s) => s.id === this.active.id);
-                if (!stillValid) {
-                    if (result.servers[0]) await this.setActive(result.servers[0]);
-                }
-                log.diag('vpn-store', 'loadServers:applied', {
-                    receivedServers: result.servers.length,
-                    activeId: this.active?.id || null,
-                    stillValid,
-                    meta: this.serversMeta,
-                });
-            };
+            const load = sendBackgroundMessage({ type: 'loadServers' })
+                .then(({ servers, meta }) => {
+                    this.servers = servers;
+                    this.serversMeta = meta;
+                })
+                .catch((error) => {
+                    this.servers = [];
+                    this.serversMeta = { source: 'error' };
+                    log.error('vpn-store', 'Error loading servers:', error);
+                })
+                .then(async () => {
+                    const { server } = await chrome.storage.local.get('server');
+                    const saved = server?.active;
+                    const matching = this.servers.find((entry) => entry.id === saved?.id);
+                    const next = matching || this.servers[0];
+                    this.active = matching || null;
+                    if (!next) return;
 
-            try {
-                // Keep network calls in background so popup lifecycle does not cancel requests.
-                await applyResult(await loadServersFromBackground());
-            } catch (error) {
-                log.diag('vpn-store', 'loadServers:background-failed', error?.message || String(error));
-                // Fallback to direct request in case background messaging is temporarily unavailable.
-                try {
-                    await applyResult(await serverManager.loadServers());
-                } catch (fallbackError) {
-                    log.error('vpn-store', 'Error loading servers:', fallbackError || error);
-                }
-            } finally {
-                this.serversLoading = false;
-            }
+                    const previousProxy = resolveProxyServer(saved);
+                    const nextProxy = resolveProxyServer(next);
+                    if (!matching || previousProxy?.host !== nextProxy.host || previousProxy?.port !== nextProxy.port ||
+                        previousProxy?.scheme !== nextProxy.scheme) {
+                        await this.setActive(next);
+                    }
+                })
+                .catch((error) => log.error('vpn-store', 'Error restoring selected location:', error))
+                .finally(() => {
+                    pendingLoads.delete(this);
+                    this.serversLoading = false;
+                });
+            pendingLoads.set(this, load);
+            return load;
         },
 
         async setActive(server) {

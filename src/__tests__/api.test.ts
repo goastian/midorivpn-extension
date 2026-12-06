@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ encrypt: vi.fn(), decrypt: vi.fn(), purge: vi.fn() }));
 vi.mock('../utils/crypto-utils', () => ({ encryptToken: mocks.encrypt, decryptToken: mocks.decrypt, purgeLegacyKeyMaterial: mocks.purge }));
-vi.mock('../utils/logger.js', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock('../utils/logger.js', () => ({ default: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), diag: vi.fn() } }));
 let data: Record<string, any>;
 let session: Record<string, any>;
 let api: typeof import('../lib/api');
@@ -35,6 +35,60 @@ beforeEach(async () => {
     api = await import('../lib/api');
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+describe('browser server catalog', () => {
+    const catalog = '/api/v1/control/servers/candidates?protocol=proxy';
+    const vpnCandidate = { id: 'principal', name: 'Principal', country_code: 'US', protocol: 'proxy', endpoint: 'proxy.test', port: 8444 };
+    const proxyLocation = { id: 'principal', name: 'Principal', country_code: 'US', endpoint: 'proxy.test', proxy_port: 8444, proxy_scheme: 'https', supports_proxy: true };
+    async function getServerManager() {
+        // @ts-expect-error untyped JS module
+        return (await import('../service/servers.js')).default;
+    }
+
+    it('loads authenticated proxy candidates and shares an in-flight request', async () => {
+        await api.saveTokens('access', 'refresh', 3600);
+        const servers = await getServerManager();
+        fetchMock.mockResolvedValueOnce(response({ ok: true, data: [
+            vpnCandidate,
+            { ...vpnCandidate, id: 'wireguard', protocol: 'wireguard' },
+            { ...vpnCandidate, id: 'invalid-port', port: 65536 },
+        ] }));
+        const results = await Promise.all([servers.loadServers(), servers.loadServers()]);
+        expect(results.map(result => result.servers)).toEqual([[proxyLocation], [proxyLocation]]);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining(catalog), expect.objectContaining({
+            headers: expect.objectContaining({ Authorization: 'Bearer access', Accept: 'application/json' }),
+        }));
+    });
+
+    it('uses advertised proxy transports and legacy ports when candidates are unsupported', async () => {
+        const servers = await getServerManager();
+        const proxy = { protocol: 'proxy', host: 'proxy.test', port: 8444, enabled: true, health_status: 'healthy' };
+        fetchMock.mockResolvedValueOnce(new Response('404 page not found', { status: 404 }));
+        fetchMock.mockResolvedValueOnce(response({ ok: true, data: [
+            { id: 'principal', name: 'Principal', country_code: 'US', endpoint: 'wg.test:51820', supports_proxy: true, transports: [proxy] },
+            { id: 'legacy', endpoint: 'legacy.test:51820', proxy_port: 443 },
+            { id: 'unhealthy', endpoint: 'wg.test', proxy_port: 443, transports: [{ ...proxy, health_status: 'unhealthy' }] },
+            { id: 'wireguard', endpoint: 'wg.test:51820', supports_proxy: false },
+        ] }));
+        expect((await servers.loadServers()).servers).toEqual([
+            proxyLocation,
+            expect.objectContaining({ id: 'legacy', endpoint: 'legacy.test', proxy_port: 443 }),
+        ]);
+        expect(fetchMock.mock.calls[1][0]).toMatch(/\/api\/v1\/control\/servers$/);
+    });
+
+    it('keeps an empty catalog distinct from an HTML response and reloads either result', async () => {
+        const servers = await getServerManager();
+        fetchMock.mockResolvedValueOnce(response({ ok: true, data: [] }));
+        expect(await servers.loadServers()).toMatchObject({ servers: [], meta: { source: 'network' } });
+        fetchMock.mockResolvedValueOnce(new Response('<!doctype html><title>Panel</title>'));
+        expect(await servers.loadServers()).toMatchObject({ servers: [], meta: { source: 'error' } });
+        fetchMock.mockResolvedValueOnce(response({ ok: true, data: [vpnCandidate] }));
+        expect((await servers.loadServers()).servers).toEqual([proxyLocation]);
+        expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(Array(3).fill(expect.stringContaining(catalog)));
+    });
+});
 
 describe('secure session persistence', () => {
     it('only writes encrypted credentials and removes legacy plaintext', async () => {

@@ -10,14 +10,14 @@
             :aria-busy="selecting"
             aria-haspopup="listbox"
             aria-controls="location-list"
-            :aria-label="selected ? `Virtual location: ${selected.label}` : 'Choose a virtual location'"
+            :aria-label="selected ? `Virtual location: ${selected.label}` : triggerLabel"
             @click="toggleDropdown"
             @keydown.down.prevent="openWithKeyboard"
             @keydown.up.prevent="openWithKeyboard"
         >
             <span class="server-flag-box" aria-hidden="true">{{ selected ? getCountryFlag(selected.country_code) : '◎' }}</span>
             <span class="selector-info">
-                <span class="selector-label" :title="selected?.label">{{ selected ? selected.label : (showTriggerLoading ? 'Loading locations…' : 'Choose a location') }}</span>
+                <span class="selector-label" :title="selected?.label">{{ triggerLabel }}</span>
                 <span v-if="selected && selected.ip" class="selector-ip">{{ selected.ip }}</span>
                 <span v-else class="selector-sub">{{ showTriggerLoading ? 'Finding available servers' : 'Choose where you browse from' }}</span>
             </span>
@@ -112,15 +112,17 @@ export default {
             return this.vpn.serversLoading && !this.selected;
         },
 
+        triggerLabel() {
+            if (this.selected) return this.selected.label;
+            if (this.showTriggerLoading) return 'Loading locations…';
+            if (this.vpn.serversMeta && !this.allOptions.length) return this.emptyMessage;
+            return 'Choose a location';
+        },
+
         emptyMessage() {
-            const m = this.vpn.serversMeta;
-            if (m?.source === 'error') {
-                return `Could not load servers: ${m.error || 'network error'}`;
-            }
-            if ((m?.total || 0) > 0 && (m?.eligibleProxy || 0) === 0) {
-                return 'No proxy-enabled servers available.';
-            }
-            return 'No servers available';
+            return this.vpn.serversMeta?.source === 'error'
+                ? 'Could not load locations'
+                : 'No browser locations available';
         },
     },
 

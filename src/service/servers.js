@@ -1,111 +1,73 @@
-import { api } from '../lib/api';
+import { api, ApiError, getSessionGeneration } from '../lib/api';
 import log from '../utils/logger.js';
 import { resolveProxyServer } from '../utils/proxy-routing';
 
-// Background-only thin cache for the server list. Storage persistence of the
-// active server is owned by the background connection controller;
-// this module never writes to chrome.storage.
-class ServerManager {
-    __serversCache;
-    __lastFetch;
-    __TTL;
-    constructor() {
-        this.__serversCache = {
-            servers: null,
-            active: null,
-            meta: {
-                total: 0,
-                eligibleProxy: 0,
-                filteredOut: 0,
-                source: 'init',
-                error: null,
-            },
-        };
-        this.__lastFetch = 0;
-        this.__TTL = 5 * 60 * 1000;
+const CANDIDATES_PATH = '/api/v1/control/servers/candidates?protocol=proxy';
+const SERVERS_PATH = '/api/v1/control/servers';
+
+function proxyLocation(server, endpoint, port, scheme) {
+    if (port == null) return null;
+    const proxy = resolveProxyServer({ endpoint, proxy_port: port, proxy_scheme: scheme });
+    if (!proxy) return null;
+    return {
+        id: server.id,
+        name: typeof server.name === 'string' ? server.name : '',
+        country_code: typeof server.country_code === 'string' ? server.country_code : '',
+        endpoint: proxy.host,
+        proxy_port: proxy.port,
+        proxy_scheme: proxy.scheme,
+        supports_proxy: true,
     };
+}
 
-    async loadServers() {
-        const now = Date.now();
+function normalizeServer(server, fromCandidates) {
+    if (typeof server?.id !== 'string' || !server.id || server.is_active === false ||
+        server.supports_proxy === false || server.draining_at) return null;
 
-        if (this.__serversCache.servers && now - this.__lastFetch < this.__TTL) {
-            const count = this.__serversCache.servers.length;
-            if (count > 0) {
-                this.__serversCache.meta = {
-                    ...this.__serversCache.meta,
-                    source: 'cache',
-                    error: null,
-                };
-                return this.__serversCache;
-            }
-
-            // Never stick to an empty cache for the full TTL: if an admin
-            // fixes proxy_port/support on the backend, the popup should pick
-            // it up on the next open without waiting 5 minutes.
-            log.diag('servers', 'cache-empty -> refetch', {
-                ageMs: now - this.__lastFetch,
-                ttlMs: this.__TTL,
-            });
-        }
-
-        try {
-            log.diag('servers', 'cache-miss -> fetching /api/v1/control/servers');
-            const servers = await api.get('/api/v1/control/servers');
-            const total = Array.isArray(servers) ? servers.length : 0;
-
-            if (Array.isArray(servers) && servers.length > 0) {
-                const proxyServers = servers.filter((server) =>
-                    server?.proxy_port != null && resolveProxyServer(server)
-                );
-                log.diag('servers', 'fetched', {
-                    total,
-                    eligibleProxy: proxyServers.length,
-                    filteredOut: total - proxyServers.length,
-                });
-                this.__serversCache.servers = proxyServers;
-                this.__lastFetch = now;
-                this.__serversCache.meta = {
-                    total,
-                    eligibleProxy: proxyServers.length,
-                    filteredOut: total - proxyServers.length,
-                    source: 'network',
-                    error: null,
-                };
-            } else {
-                log.diag('servers', 'fetched-empty', { total });
-                this.__serversCache.servers = [];
-                this.__lastFetch = now;
-                this.__serversCache.meta = {
-                    total,
-                    eligibleProxy: 0,
-                    filteredOut: 0,
-                    source: 'network',
-                    error: null,
-                };
-            }
-
-            return this.__serversCache;
-        } catch (error) {
-            log.error('servers', 'Error loading servers:', error);
-            this.__serversCache.meta = {
-                ...this.__serversCache.meta,
-                source: 'error',
-                error: error?.message || String(error),
-            };
-            return this.__serversCache;
-        }
-    };
-
-    getServers() {
-        return this.__serversCache;
-    };
-
-    clearCache() {
-        this.__serversCache = { servers: null, active: null, meta: { total: 0, eligibleProxy: 0, source: 'init', error: null } };
-        this.__lastFetch = 0;
+    if (fromCandidates) {
+        return server.protocol === 'proxy' ? proxyLocation(server, server.endpoint, server.port, 'https') : null;
     }
-};
+    if (Array.isArray(server.transports)) {
+        const transport = server.transports.find((entry) =>
+            entry?.protocol === 'proxy' && entry.enabled === true && entry.health_status === 'healthy'
+        );
+        return transport ? proxyLocation(server, transport.host, transport.port, 'https') : null;
+    }
+    return proxyLocation(server, server.endpoint || server.host, server.proxy_port, server.proxy_scheme);
+}
 
-const serverManager = new ServerManager();
-export default serverManager;
+async function fetchServers() {
+    let fromCandidates = true;
+    let data;
+    try {
+        data = await api.get(CANDIDATES_PATH);
+    } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+        fromCandidates = false;
+        data = (await api.get(SERVERS_PATH)) ?? [];
+    }
+    if (!Array.isArray(data)) throw new Error('The API returned an invalid server list');
 
+    const servers = data.map((server) => normalizeServer(server, fromCandidates)).filter(Boolean);
+    const meta = { total: data.length, eligibleProxy: servers.length, source: 'network' };
+    log.diag('servers', 'catalog loaded', { ...meta, fromCandidates });
+    return { servers, meta };
+}
+
+let pending;
+
+function loadServers() {
+    const generation = getSessionGeneration();
+    if (pending?.generation === generation) return pending.promise;
+
+    const promise = fetchServers().catch((error) => {
+        log.error('servers', 'Error loading servers:', error);
+        return { servers: [], meta: { source: 'error' } };
+    }).finally(() => {
+        if (pending?.promise === promise) pending = null;
+    });
+    pending = { generation, promise };
+    return promise;
+}
+
+export default { loadServers };

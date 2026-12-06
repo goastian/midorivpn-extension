@@ -19,6 +19,13 @@ interface ApiResponse<T = any> {
     error?: string;
 }
 
+export class ApiError extends Error {
+    constructor(message: string, public readonly status: number) {
+        super(message);
+        this.name = 'ApiError';
+    }
+}
+
 interface StoredTokens {
     access_token?: string;
     refresh_token?: string;
@@ -417,6 +424,7 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
     assertSession(generation);
 
     const headers: Record<string, string> = {
+        Accept: 'application/json',
         'Content-Type': 'application/json',
         ...(options.headers as Record<string, string> || {}),
     };
@@ -453,11 +461,16 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
         throw new Error('Unauthorized');
     }
 
-    const json: ApiResponse<T> = await res.json();
+    const json: ApiResponse<T> | null = await res.json().catch(() => {
+        throw new ApiError(res.ok ? 'The API returned invalid JSON' : `Request failed: ${res.status}`, res.status);
+    });
     assertSession(generation);
 
-    if (!res.ok || json.error) {
-        throw new Error(json.error || `Request failed: ${res.status}`);
+    if (!res.ok || json?.error) {
+        throw new ApiError(json?.error || `Request failed: ${res.status}`, res.status);
+    }
+    if (!json || json.ok !== true || !('data' in json)) {
+        throw new ApiError('The API returned an invalid response', res.status);
     }
 
     return json.data;

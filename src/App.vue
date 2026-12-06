@@ -74,7 +74,7 @@ export default {
 
         if (accessToken) {
           this.isLoggedIn = true;
-          await this.vpn.loadServers();
+          void this.vpn.loadServers();
         } else {
           this.isLoggedIn = false;
         }

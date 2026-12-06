@@ -54,13 +54,19 @@ class Marionette:
         })
         return result.get('value', result) if isinstance(result, dict) else result
 
-    def popup_content(self):
-        script = '''
+    def popup_script(self, script):
+        actor_script = '''
             const done = arguments[arguments.length - 1];
             const browser = [...document.querySelectorAll('panel browser')].find(element =>
                 element.currentURI?.spec?.endsWith('/popup.html'));
             const actor = browser.browsingContext.currentWindowGlobal.getActor('MarionetteCommands');
-            actor.executeScript(`
+            actor.executeScript(arguments[0], [], {}).then(done, error => done({ error: error.message }));
+        '''
+        result = self.command('WebDriver:ExecuteAsyncScript', {'script': actor_script, 'args': [script], 'newSandbox': False})
+        return result.get('value', result) if isinstance(result, dict) else result
+
+    def popup_content(self):
+        return self.popup_script('''
                 const page = document.querySelector('.home-container, .main-container');
                 if (!page || document.querySelector('.screen-enter-active, .screen-leave-active')) return null;
                 const status = document.querySelector('.status-pill')?.textContent.trim();
@@ -69,10 +75,7 @@ class Marionette:
                     height: document.body.clientHeight, overflow: document.body.scrollWidth > document.body.clientWidth,
                     status, verified: !!document.querySelector('.container-control.connected'),
                     requested: document.querySelector('.btn-control')?.getAttribute('aria-pressed') === 'true' };
-            `, [], {}).then(done, error => done({ error: error.message }));
-        '''
-        result = self.command('WebDriver:ExecuteAsyncScript', {'script': script, 'args': [], 'newSandbox': False})
-        return result.get('value', result) if isinstance(result, dict) else result
+        ''')
 
 
 def wait_for(check, label, timeout=12):
@@ -116,9 +119,34 @@ def check_popup(client, extension_id, state, output, display_id):
             url: browser.currentURI.spec, id: browser.id };
     '''
     panel = wait_for(lambda: client.script(panel_script), 'native extension popup')
-    content = wait_for(client.popup_content, 'rendered popup content')
+    def rendered_content():
+        content = client.popup_content()
+        if state.startswith('signed-in-catalog') and 'Virtual location' not in (content or {}).get('text', ''):
+            return None
+        return content
+
+    content = wait_for(rendered_content, 'rendered popup content')
     assert 'error' not in content, content
     panel = client.script(panel_script)
+    if state.startswith('signed-in-catalog'):
+        assert client.popup_script("document.querySelector('.selector-btn').click(); return true;")
+        options = wait_for(lambda: client.popup_script('''
+            const menu = document.querySelector('.selector-menu');
+            if (!menu || getComputedStyle(menu).opacity !== '1' ||
+                getComputedStyle(menu.closest('.location-section')).opacity !== '1') return null;
+            const options = [...menu.querySelectorAll('[role="option"]')];
+            if (!options.length) return null;
+            return options.map(option => ({
+                label: option.querySelector('.item-label').textContent,
+                host: option.querySelector('.item-ip').textContent,
+                selected: option.getAttribute('aria-selected') === 'true',
+            }));
+        '''), 'proxy candidates in the location selector')
+        assert options == [
+            {'label': 'Madrid · España', 'host': 'madrid.proxy.test', 'selected': True},
+            {'label': 'Warsaw · Poland', 'host': 'warsaw.proxy.test', 'selected': False},
+        ], options
+        content['locations'] = options
     print(json.dumps({'state': state, 'nativePopup': panel, 'content': content}), flush=True)
     if shutil.which('import'):
         subprocess.run(['import', '-display', f':{display_id}', '-window', 'root', str(output / f'{state}.png')], timeout=10, check=True)
@@ -176,18 +204,21 @@ def main():
                 env = {**os.environ, 'DISPLAY': f':{display_id}', 'MOZ_ENABLE_WAYLAND': '0', 'MOZ_REMOTE_ALLOW_SYSTEM_ACCESS': '1'}
                 browser = subprocess.Popen([args.binary, '--no-remote', '--profile', str(profile), '--marionette', '--remote-allow-system-access', 'about:blank'], env=env, stdout=log, stderr=log)
                 client = Marionette(port, browser)
-                for state in ['signed-out', 'signed-in', 'signed-in-legacy', 'signed-in-configured', 'signed-in-verified', 'signed-in-expired']:
+                for state in ['signed-out', 'signed-in', 'signed-in-legacy', 'signed-in-configured', 'signed-in-verified', 'signed-in-expired', 'signed-in-catalog']:
                     extension = work / state
                     shutil.copytree(args.source, extension)
                     manifest = json.loads((extension / 'manifest.json').read_text())
                     extension_id = f'midori-popup-{state}@test.invalid'
                     manifest['name'] = f'MidoriVPN popup test {state}'
-                    manifest['background'] = {'scripts': ['popup-fixture.js']}
-                    manifest['permissions'] = ['storage']
-                    manifest['host_permissions'] = []
+                    if state == 'signed-in-catalog':
+                        manifest['background']['scripts'] = ['popup-fixture.js']
+                    else:
+                        manifest['background'] = {'scripts': ['popup-fixture.js']}
+                        manifest['permissions'] = ['storage']
+                        manifest['host_permissions'] = []
                     manifest['browser_specific_settings']['gecko']['id'] = extension_id
                     (extension / 'manifest.json').write_text(json.dumps(manifest))
-                    configured = state not in ['signed-out', 'signed-in']
+                    configured = state not in ['signed-out', 'signed-in', 'signed-in-catalog']
                     now = int(time.time() * 1000)
                     snapshot = {
                         'schemaVersion': 1, 'desiredState': 'on' if configured else 'off',
@@ -207,11 +238,29 @@ def main():
                         snapshot = {'state': True}
                     fixture = f'const snapshot = {json.dumps(snapshot)};' + '''
                     const server = { id: 'test-es', name: 'Madrid · España', country_code: 'ES', endpoint: '192.0.2.10:443', proxy_port: 443, supports_proxy: true };
-                    browser.runtime.onMessage.addListener(message => Promise.resolve({ success: true,
-                        data: message.type === 'getConnectionSnapshot' ? snapshot : message.type === 'selectServer' ? { active: server, snapshot } : message.type === 'loadUser' ? { name: 'Popup test' } : { servers: [server] } }));
                     '''
+                    if state == 'signed-in-catalog':
+                        fixture += '''
+                        globalThis.fetch = async (url, options) => {
+                            const route = new URL(url);
+                            if (route.pathname !== '/api/v1/control/servers/candidates' ||
+                                route.searchParams.get('protocol') !== 'proxy') return new Response(null, {status: 404});
+                            if (new Headers(options.headers).get('Authorization') !== 'Bearer test-ui-only') {
+                                return new Response(null, {status: 403});
+                            }
+                            return Response.json({ok: true, data: [
+                                {id: 'test-es', name: 'Madrid · España', country_code: 'ES', protocol: 'proxy', endpoint: 'madrid.proxy.test', port: 8444},
+                                {id: 'test-pl', name: 'Warsaw · Poland', country_code: 'PL', protocol: 'proxy', endpoint: 'warsaw.proxy.test', port: 8444},
+                            ]});
+                        };
+                        '''
+                    else:
+                        fixture += '''
+                        browser.runtime.onMessage.addListener(message => Promise.resolve({ success: true,
+                            data: message.type === 'getConnectionSnapshot' ? snapshot : message.type === 'selectServer' ? { active: server, snapshot } : message.type === 'loadUser' ? { name: 'Popup test' } : { servers: [server] } }));
+                        '''
                     if state.startswith('signed-in'):
-                        fixture += '''(async () => {
+                        fixture += '''const setup = (async () => {
                             const key = await crypto.subtle.generateKey({name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
                             const db = await new Promise((resolve, reject) => {
                                 const request = indexedDB.open('midori_vpn_keystore', 1);
@@ -228,12 +277,14 @@ def main():
                             await browser.storage.local.set({ access_token_enc: {iv: b64(iv), ciphertext: b64(ciphertext)},
                                 token_expires_at: Date.now() + 86400000, store: snapshot, server: {active: server} });
                         })();'''
+                    if state == 'signed-in-catalog':
+                        fixture += "\nawait setup;\nawait import('./background.js');"
                     (extension / 'popup-fixture.js').write_text(fixture)
                     client.command('Addon:Install', {'path': str(extension), 'temporary': True})
                     check_popup(client, extension_id, state, args.output, display_id)
                     check_popup(client, extension_id, f'{state}-reopened', args.output, display_id)
                     client.command('Addon:Uninstall', {'id': extension_id})
-                print('PASS: native popup stayed at 360 × 560 and distinguished intent, configuration, fresh proof, and expired proof.', flush=True)
+                print('PASS: native popup stayed at 360 × 560, distinguished connection states, and displayed authenticated proxy candidates.', flush=True)
             except Exception:
                 if display_id and shutil.which('import'):
                     subprocess.run(['import', '-display', f':{display_id}', '-window', 'root', str(args.output / 'failure.png')], timeout=10, check=False)

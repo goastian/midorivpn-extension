@@ -145,7 +145,6 @@ const handlers = {
     await revokeProxySession();
     await clearTokens();
     user.clearCache();
-    serverManager.clearCache();
     await browser.storage.local.remove(['user', 'logged_in_at']);
     return snapshot;
   },
@@ -157,8 +156,7 @@ const handlers = {
     log.diag('background', 'handler:loadServers:start');
     const result = await serverManager.loadServers();
     log.diag('background', 'handler:loadServers:done', {
-      count: Array.isArray(result?.servers) ? result.servers.length : null,
-      activeId: result?.active?.id || null,
+      count: result.servers.length,
     });
     return result;
   },

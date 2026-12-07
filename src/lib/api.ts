@@ -3,27 +3,49 @@
  * Adapted for browser extension context (chrome.storage.local).
  */
 
-import { encryptToken, decryptToken, purgeLegacyKeyMaterial } from '../utils/crypto-utils';
-import { parseEndpointHost } from '../utils/proxy-routing';
-import type { ConnectionSnapshot } from '../utils/connection-state';
+import { encryptToken, decryptToken } from '../utils/crypto-utils';
 import { parseRetryAfterMs } from '../utils/http';
-// @ts-expect-error untyped JS module
-import log from '../utils/logger.js';
+import log from '../utils/logger';
 
 const API_URL = process.env.API_URL || '';
-const CLIENT_ID = process.env.AUTHENTIK_CLIENT_ID || 'Wbc5hsIaK6kDp4cCFvzTtgAnEc5qNfWWARMmYXTn';
 
-interface ApiResponse<T = any> {
-    ok: boolean;
+interface ApiSuccess<T> {
+    ok: true;
     data: T;
-    error?: string;
 }
 
-export class ApiError extends Error {
-    constructor(message: string, public readonly status: number) {
-        super(message);
-        this.name = 'ApiError';
+interface ApiFailure {
+    ok: false;
+    error: string;
+    code: string;
+}
+
+type ApiResponse<T> = ApiSuccess<T> | ApiFailure;
+
+export class APIError extends Error {
+    readonly status: number;
+    readonly code: string;
+
+    constructor(status: number, code: string, message: string, options?: ErrorOptions) {
+        super(message, options);
+        this.name = 'APIError';
+        this.status = status;
+        this.code = code;
     }
+}
+
+async function responseError(res: Response, fallback: string): Promise<APIError> {
+    let payload: Partial<ApiFailure> = {};
+    try {
+        payload = await res.json() as Partial<ApiFailure>;
+    } catch {
+        // Keep the fallback for non-JSON gateway failures.
+    }
+    return new APIError(
+        res.status,
+        typeof payload.code === 'string' && payload.code ? payload.code : 'request_failed',
+        typeof payload.error === 'string' && payload.error ? payload.error : fallback,
+    );
 }
 
 interface StoredTokens {
@@ -37,33 +59,21 @@ class RefreshTokenError extends Error {
     transient: boolean;
     retryAfterMs: number;
     cooldownActive: boolean;
+    code: string;
 
-    constructor(message: string, shouldClear = false, transient = false, retryAfterMs = 0, cooldownActive = false) {
+    constructor(message: string, shouldClear = false, transient = false, retryAfterMs = 0, cooldownActive = false, code = 'request_failed') {
         super(message);
         this.name = 'RefreshTokenError';
         this.shouldClear = shouldClear;
         this.transient = transient;
         this.retryAfterMs = retryAfterMs;
         this.cooldownActive = cooldownActive;
+        this.code = code;
     }
 }
 
-let refreshPromise: Promise<string> | null = null;
-let sessionGeneration = 0;
-let tokenMutation: Promise<unknown> = Promise.resolve();
-
-class TokenPersistenceError extends Error {}
-class SessionChangedError extends Error {}
-
-function mutateTokens<T>(operation: () => Promise<T>): Promise<T> {
-    const result = tokenMutation.then(operation);
-    tokenMutation = result.catch(() => {});
-    return result;
-}
-
-function assertSession(generation: number): void {
-    if (generation !== sessionGeneration) throw new SessionChangedError('Session changed');
-}
+let isRefreshing = false;
+let refreshQueue: Array<{ resolve: (token: string) => void; reject: (err: Error) => void }> = [];
 let refreshBlockedUntil = 0;
 let refreshFailureCount = 0;
 let backoffHydrated = false;
@@ -98,10 +108,8 @@ function sessionStorageSet(data: Record<string, any>): Promise<void> {
 
 async function hydrateRefreshBackoff(): Promise<void> {
     if (backoffHydrated) return;
-    const generation = sessionGeneration;
     backoffHydrated = true;
     const stored = await sessionStorageGet([REFRESH_BACKOFF_STORAGE_KEY]);
-    if (generation !== sessionGeneration) return;
     const entry = stored[REFRESH_BACKOFF_STORAGE_KEY];
     if (entry && typeof entry === 'object') {
         if (Number.isFinite(entry.refreshBlockedUntil)) {
@@ -119,99 +127,59 @@ function persistRefreshBackoff(): void {
     }).catch(() => { /* ignore */ });
 }
 
+function processRefreshQueue(error: Error | null, token: string | null) {
+    refreshQueue.forEach(({ resolve, reject }) => {
+        if (error) reject(error);
+        else resolve(token!);
+    });
+    refreshQueue = [];
+}
+
 function storageGet(keys: string[]): Promise<Record<string, any>> {
-    return new Promise((resolve, reject) => {
-        chrome.storage.local.get(keys, (result) => chrome.runtime?.lastError
-            ? reject(new Error(chrome.runtime.lastError.message)) : resolve(result || {}));
+    return new Promise((resolve) => {
+        chrome.storage.local.get(keys, (result) => resolve(result || {}));
     });
 }
 
 function storageSet(data: Record<string, any>): Promise<void> {
-    return new Promise((resolve, reject) => {
-        chrome.storage.local.set(data, () => chrome.runtime?.lastError
-            ? reject(new Error(chrome.runtime.lastError.message)) : resolve());
+    return new Promise((resolve) => {
+        chrome.storage.local.set(data, () => resolve());
     });
 }
 
 function storageRemove(keys: string[]): Promise<void> {
-    return new Promise((resolve, reject) => {
-        chrome.storage.local.remove(keys, () => chrome.runtime?.lastError
-            ? reject(new Error(chrome.runtime.lastError.message)) : resolve());
+    return new Promise((resolve) => {
+        chrome.storage.local.remove(keys, () => resolve());
     });
 }
-
-const SESSION_KEYS = ['proxy_session_id', 'access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc',
-    'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey', 'pkce_state', 'pkce_verifier'];
 
 async function getTokens(): Promise<StoredTokens> {
-    const generation = sessionGeneration;
-    const raw = await storageGet(['access_token_enc', 'refresh_token_enc', 'token_expires_at', 'access_token', 'refresh_token']);
-    if (raw.access_token || raw.refresh_token) await storageRemove(['access_token', 'refresh_token']);
+    const raw = await storageGet(['access_token_enc', 'refresh_token_enc', 'token_expires_at']);
     const result: StoredTokens = { token_expires_at: raw.token_expires_at };
-    try {
-        if (raw.access_token_enc) result.access_token = await decryptToken(raw.access_token_enc);
-        if (raw.refresh_token_enc) result.refresh_token = await decryptToken(raw.refresh_token_enc);
-    } catch {
-        if (generation === sessionGeneration) await clearTokens();
-        return {};
+    if (raw.access_token_enc) {
+        try { result.access_token = await decryptToken(raw.access_token_enc); } catch { /* skip */ }
     }
-    return generation === sessionGeneration ? result : {};
+    if (raw.refresh_token_enc) {
+        try { result.refresh_token = await decryptToken(raw.refresh_token_enc); } catch { /* skip */ }
+    }
+    return result;
 }
 
-function resetSessionMemory(): void {
-    sessionGeneration += 1;
-    refreshPromise = null;
-    invalidateProxyTokenCache();
-    resetRefreshBackoff();
-    backoffHydrated = true;
-}
-
-export function getSessionGeneration(): number {
-    return sessionGeneration;
-}
-
-async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?: number, expectedGeneration?: number): Promise<void> {
-    if (expectedGeneration === undefined) resetSessionMemory();
-    const generation = expectedGeneration ?? sessionGeneration;
-    return mutateTokens(async () => {
-        assertSession(generation);
-        try {
-            const data: Record<string, any> = { access_token_enc: await encryptToken(accessToken) };
-            if (refreshToken) data.refresh_token_enc = await encryptToken(refreshToken);
-            assertSession(generation);
-            data.token_expires_at = expiresIn && Number.isFinite(expiresIn) && expiresIn > 0
-                ? Date.now() + expiresIn * 1000 : null;
-            await storageRemove([...(expectedGeneration === undefined ? ['proxy_session_id'] : []), 'access_token', 'refresh_token', ...(!refreshToken ? ['refresh_token_enc'] : [])]);
-            assertSession(generation);
-            await storageSet(data);
-            assertSession(generation);
-            await purgeLegacyKeyMaterial();
-        } catch (error) {
-            if (error instanceof SessionChangedError) throw error;
-            if (generation === sessionGeneration) {
-                resetSessionMemory();
-                await storageRemove(SESSION_KEYS);
-            }
-            throw new TokenPersistenceError('Could not securely save session. Sign in again.', { cause: error });
-        }
-    });
-}
-
-export async function revokeProxySession(): Promise<void> {
-    const { proxy_session_id: id } = await storageGet(['proxy_session_id']);
-    if (!id) return;
-    await request(`/api/v1/control/proxy-sessions/${encodeURIComponent(id)}`, { method: 'DELETE', signal: AbortSignal.timeout(5000) });
-    invalidateProxyTokenCache();
-    await storageRemove(['proxy_session_id']);
+async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?: number): Promise<void> {
+    const data: Record<string, any> = {
+        access_token_enc: await encryptToken(accessToken),
+    };
+    if (refreshToken) {
+        data.refresh_token_enc = await encryptToken(refreshToken);
+    }
+    if (expiresIn) data.token_expires_at = Date.now() + expiresIn * 1000;
+    await storageSet(data);
+    await storageRemove(['access_token', 'refresh_token']);
 }
 
 async function clearTokens(): Promise<void> {
-    resetSessionMemory();
-    await mutateTokens(async () => {
-        await storageRemove(SESSION_KEYS);
-        const session = chrome.storage.session;
-        if (session?.remove) await session.remove(['pkce_state', 'pkce_verifier']);
-    });
+    invalidateProxyScopedToken();
+    await storageRemove(['access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc', 'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey']);
 }
 
 function nextRefreshBackoffMs(retryAfterMs = 0): number {
@@ -243,7 +211,7 @@ function resetRefreshBackoff() {
     persistRefreshBackoff();
 }
 
-async function tryRefreshToken(generation: number): Promise<string> {
+async function tryRefreshToken(): Promise<string> {
     await hydrateRefreshBackoff();
     const cooldownMs = getRefreshCooldownRemainingMs();
     if (cooldownMs > 0) {
@@ -257,53 +225,13 @@ async function tryRefreshToken(generation: number): Promise<string> {
     }
 
     const { refresh_token } = await getTokens();
-    assertSession(generation);
     if (!refresh_token) throw new RefreshTokenError('No refresh token', true);
 
     log.info('api', 'refreshing access token…');
 
-    // 1. Direct Authentik token refresh (standard for public OAuth clients)
-    try {
-        const form = new URLSearchParams();
-        form.set('grant_type', 'refresh_token');
-        form.set('client_id', CLIENT_ID);
-        form.set('refresh_token', refresh_token);
-
-        const directRes = await fetch('https://accounts.astian.org/application/o/token/', {
-            signal: AbortSignal.timeout(10000),
-            method: 'POST',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: form.toString(),
-        });
-
-        if (directRes.ok) {
-            const authJson = await directRes.json();
-            if (authJson?.access_token) {
-                await saveTokens(authJson.access_token, authJson.refresh_token || refresh_token, authJson.expires_in, generation);
-                resetRefreshBackoff();
-                log.info('api', 'Authentik direct refresh OK, expires_in=', authJson.expires_in);
-                return authJson.access_token;
-            }
-        } else {
-            if (TRANSIENT_REFRESH_STATUSES.has(directRes.status) || [400, 401, 403].includes(directRes.status)) {
-                throw new RefreshTokenError(`Token refresh failed: ${directRes.status}`,
-                    [400, 401, 403].includes(directRes.status), TRANSIENT_REFRESH_STATUSES.has(directRes.status),
-                    parseRetryAfterMs(directRes.headers.get('Retry-After'), MAX_REFRESH_COOLDOWN_MS));
-            }
-            log.warn('api', 'Direct Authentik refresh response:', directRes.status);
-        }
-    } catch (directErr) {
-        if (directErr instanceof RefreshTokenError || directErr instanceof TokenPersistenceError || directErr instanceof SessionChangedError) throw directErr;
-        assertSession(generation);
-        log.warn('api', 'Direct Authentik refresh network error:', (directErr as Error)?.message || directErr);
-    }
-
-    // 2. Fallback to vpn-core proxy refresh
-    assertSession(generation);
     let res: Response;
     try {
         res = await fetch(`${API_URL}/api/v1/auth/refresh`, {
-            signal: AbortSignal.timeout(10000),
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ refresh_token }),
@@ -317,8 +245,9 @@ async function tryRefreshToken(generation: number): Promise<string> {
         const shouldClear = [400, 401, 403].includes(res.status);
         const transient = TRANSIENT_REFRESH_STATUSES.has(res.status);
         const retryAfterMs = transient ? parseRetryAfterMs(res.headers.get('Retry-After'), MAX_REFRESH_COOLDOWN_MS) : 0;
-        log.warn('api', 'refresh HTTP', res.status, 'shouldClear=', shouldClear);
-        throw new RefreshTokenError(`Token refresh failed: ${res.status}`, shouldClear, transient, retryAfterMs);
+        const apiError = await responseError(res, `Token refresh failed: ${res.status}`);
+        log.warn('api', 'refresh HTTP', res.status, 'code=', apiError.code, 'shouldClear=', shouldClear);
+        throw new RefreshTokenError(apiError.message, shouldClear, transient, retryAfterMs, false, apiError.code);
     }
 
     const json: ApiResponse<{ access_token: string; refresh_token?: string; expires_in?: number }> = await res.json();
@@ -327,7 +256,7 @@ async function tryRefreshToken(generation: number): Promise<string> {
         throw new RefreshTokenError('Invalid refresh response');
     }
 
-    await saveTokens(json.data.access_token, json.data.refresh_token || refresh_token, json.data.expires_in, generation);
+    await saveTokens(json.data.access_token, json.data.refresh_token, json.data.expires_in);
     resetRefreshBackoff();
     const expires = json.data.expires_in ? `${json.data.expires_in}s` : 'unknown';
     log.info('api', 'refresh OK, expires_in=', expires);
@@ -343,29 +272,34 @@ function isTokenExpiringSoon(tokenExpiresAt?: number): boolean {
 }
 
 async function refreshAccessToken(): Promise<string> {
-    if (refreshPromise) return refreshPromise;
-    const generation = sessionGeneration;
-    const operation = (async () => {
+    if (!isRefreshing) {
+        isRefreshing = true;
         try {
-            const token = await tryRefreshToken(generation);
-            assertSession(generation);
-            return token;
-        } catch (error) {
-            assertSession(generation);
-            const refreshErr = error instanceof RefreshTokenError ? error :
-                new RefreshTokenError((error as Error)?.message || 'Token refresh failed');
-            if (refreshErr.transient && !refreshErr.cooldownActive) rememberTransientRefreshFailure(refreshErr);
+            const newToken = await tryRefreshToken();
+            processRefreshQueue(null, newToken);
+            return newToken;
+        } catch (err) {
+            const refreshErr = err instanceof RefreshTokenError
+                ? err
+                : new RefreshTokenError((err as Error)?.message || 'Token refresh failed');
+
+            if (refreshErr.transient && !refreshErr.cooldownActive) {
+                rememberTransientRefreshFailure(refreshErr);
+            }
+
+            processRefreshQueue(refreshErr, null);
             throw refreshErr;
         } finally {
-            if (generation === sessionGeneration) refreshPromise = null;
+            isRefreshing = false;
         }
-    })();
-    refreshPromise = operation;
-    return operation;
+    }
+
+    return new Promise<string>((resolve, reject) => {
+        refreshQueue.push({ resolve, reject });
+    });
 }
 
 async function ensureValidAccessToken(forceRefresh = false): Promise<string | null> {
-    const generation = sessionGeneration;
     const { access_token, refresh_token, token_expires_at } = await getTokens();
 
     if (!forceRefresh) {
@@ -389,10 +323,8 @@ async function ensureValidAccessToken(forceRefresh = false): Promise<string | nu
     try {
         return await refreshAccessToken();
     } catch (err) {
-        if (generation !== sessionGeneration) return null;
         if ((err as RefreshTokenError).shouldClear) {
             await clearTokens();
-            return null;
         }
 
         if (access_token && token_expires_at && token_expires_at > Date.now()) {
@@ -419,12 +351,9 @@ function getNextRefreshAttemptTimestamp(): number | null {
 }
 
 async function request<T>(path: string, options: RequestInit = {}, _isRetry = false): Promise<T> {
-    const generation = sessionGeneration;
     const access_token = await ensureValidAccessToken();
-    assertSession(generation);
 
     const headers: Record<string, string> = {
-        Accept: 'application/json',
         'Content-Type': 'application/json',
         ...(options.headers as Record<string, string> || {}),
     };
@@ -433,8 +362,7 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
         headers['Authorization'] = `Bearer ${access_token}`;
     }
 
-    const res = await fetch(`${API_URL}${path}`, { ...options, headers, signal: options.signal || AbortSignal.timeout(15000) });
-    assertSession(generation);
+    const res = await fetch(`${API_URL}${path}`, { ...options, headers });
 
     if (res.status === 401 && !_isRetry) {
         try {
@@ -448,31 +376,25 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
                 },
             }, true);
         } catch (err) {
-            if (generation === sessionGeneration && (err as RefreshTokenError).shouldClear) {
+            if ((err as RefreshTokenError).shouldClear) {
                 await clearTokens();
             }
 
-            throw new Error('Unauthorized', { cause: err });
+            throw new APIError(401, 'unauthorized', 'Unauthorized', { cause: err });
         }
     }
 
     if (res.status === 401 && _isRetry) {
         await clearTokens();
-        throw new Error('Unauthorized');
+        throw new APIError(401, 'unauthorized', 'Unauthorized');
     }
 
-    const json: ApiResponse<T> | null = await res.json().catch(() => {
-        throw new ApiError(res.ok ? 'The API returned invalid JSON' : `Request failed: ${res.status}`, res.status);
-    });
-    assertSession(generation);
-
-    if (!res.ok || json?.error) {
-        throw new ApiError(json?.error || `Request failed: ${res.status}`, res.status);
-    }
-    if (!json || json.ok !== true || !('data' in json)) {
-        throw new ApiError('The API returned an invalid response', res.status);
+    if (!res.ok) {
+        throw await responseError(res, `Request failed: ${res.status}`);
     }
 
+    const json: ApiResponse<T> = await res.json();
+    if (!json.ok) throw new APIError(res.status, json.code, json.error);
     return json.data;
 }
 
@@ -596,70 +518,132 @@ export const meshApi = {
 export interface ProxyCredentialsResponse {
     proxy_token: string;
     expires_in: number;
-    session_id: string;
-    audience: string;
-    scope: string;
-    proxy_endpoints: Array<{ server_id: string; host: string; port: number }>;
+    device_id: string;
+    proxy_endpoint: {
+        server_id: string;
+        host: string;
+        port: number;
+        country_code: string;
+        location: string;
+    };
 }
 
 let cachedProxyToken: string | null = null;
 let proxyTokenExpiresAt = 0;
-let proxyTokenServerID: string | null = null;
-let proxyTokenEpoch = 0;
-let proxyTokenRequest: { key: string; promise: Promise<string | null> } | null = null;
+const proxyTokenRequests = new Map<string, Promise<string | null>>();
+let cachedProxyServerID: string | null = null;
+let proxyCredentialGeneration = 0;
 
-export function invalidateProxyTokenCache(): void {
-    cachedProxyToken = null;
-    proxyTokenExpiresAt = 0;
-    proxyTokenServerID = null;
-    proxyTokenEpoch += 1;
-    proxyTokenRequest = null;
+export const PROXY_DEVICE_IDENTITY_KEY = 'midori_proxy_device_identity_v1';
+let proxyDeviceIdentityRequest: Promise<ProxyDeviceIdentity> | null = null;
+
+interface ProxyDeviceIdentity {
+    client_instance_id: string;
+    reported_name: string;
+    device_type: 'extension';
 }
 
-export async function getProxyScopedToken(snapshot?: ConnectionSnapshot): Promise<string | null> {
-    const generation = sessionGeneration;
-    const stored = await storageGet(['store', 'proxy_session_id']);
-    const route = snapshot ?? stored.store;
-    const serverID = route?.effectiveServerId;
-    if (!serverID || !route?.appliedProxy) return null;
-    const accessToken = await ensureValidAccessToken();
-    if (!accessToken || generation !== sessionGeneration) return null;
-    const epoch = proxyTokenEpoch;
-    const key = `${generation}:${epoch}:${serverID}`;
-    if (cachedProxyToken && proxyTokenServerID === serverID && proxyTokenExpiresAt > Date.now() + 30_000) return cachedProxyToken;
-    if (proxyTokenRequest?.key === key) return proxyTokenRequest.promise;
-    const acquire = async (): Promise<string | null> => {
-        const id = await mutateTokens(async () => {
-            assertSession(generation);
-            const current = await storageGet(['proxy_session_id']);
-            if (current.proxy_session_id) return current.proxy_session_id;
-            const created = crypto.randomUUID();
-            await storageSet({ proxy_session_id: created });
-            assertSession(generation);
-            return created;
+function randomUUID(): string {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function proxyDeviceIdentity(): Promise<ProxyDeviceIdentity> {
+    if (!proxyDeviceIdentityRequest) {
+        proxyDeviceIdentityRequest = (async (): Promise<ProxyDeviceIdentity> => {
+            const stored = await storageGet([PROXY_DEVICE_IDENTITY_KEY]);
+            const existing = stored[PROXY_DEVICE_IDENTITY_KEY] as Partial<ProxyDeviceIdentity> | undefined;
+            if (existing?.device_type === 'extension' && typeof existing.client_instance_id === 'string' &&
+                /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(existing.client_instance_id)) {
+                return {
+                    client_instance_id: existing.client_instance_id,
+                    reported_name: 'MidoriVPN Browser Extension',
+                    device_type: 'extension',
+                };
+            }
+            const identity: ProxyDeviceIdentity = {
+                client_instance_id: randomUUID(),
+                reported_name: 'MidoriVPN Browser Extension',
+                device_type: 'extension',
+            };
+            await storageSet({ [PROXY_DEVICE_IDENTITY_KEY]: identity });
+            return identity;
+        })().catch((error) => {
+            proxyDeviceIdentityRequest = null;
+            throw error;
         });
-        const startedAt = Date.now();
-        const res = await request<ProxyCredentialsResponse>('/api/v1/control/proxy-credentials', {
-            method: 'POST', body: JSON.stringify({ session_id: id, server_id: serverID }),
-            signal: AbortSignal.timeout(7000),
-        });
-        if (generation !== sessionGeneration || epoch !== proxyTokenEpoch) return null;
-        if (!res?.proxy_token?.startsWith('mpx_') || res.session_id !== id || res.audience !== 'midori-proxy' ||
-            res.scope !== 'proxy:connect' || !Number.isInteger(res.expires_in) || res.expires_in < 1 || res.expires_in > 300 ||
-            !res.proxy_endpoints?.some(endpoint => endpoint.server_id === serverID &&
-                parseEndpointHost(endpoint.host) === route.appliedProxy.host && endpoint.port === route.appliedProxy.port)) return null;
-        cachedProxyToken = res.proxy_token;
-        proxyTokenServerID = serverID;
-        proxyTokenExpiresAt = startedAt + res.expires_in * 1000;
+    }
+    return proxyDeviceIdentityRequest!;
+}
+
+async function selectedProxyServerID(explicit?: string): Promise<string | null> {
+    if (explicit) return explicit;
+    const stored = await storageGet(['server']);
+    const candidate = stored.server?.active?.id;
+    return typeof candidate === 'string' && candidate ? candidate : null;
+}
+
+export function invalidateProxyScopedToken(): void {
+    cachedProxyToken = null;
+    proxyTokenExpiresAt = 0;
+    cachedProxyServerID = null;
+    proxyCredentialGeneration += 1;
+    proxyTokenRequests.clear();
+}
+
+export async function getProxyScopedToken(serverID?: string): Promise<string | null> {
+    const selectedServerID = await selectedProxyServerID(serverID);
+    if (!selectedServerID) return null;
+    const now = Date.now();
+    // Cache and reuse if more than 2 minutes of validity remain
+    if (cachedProxyToken && cachedProxyServerID === selectedServerID && proxyTokenExpiresAt > now + 2 * 60 * 1000) {
         return cachedProxyToken;
-    };
-    const promise = acquire().catch(() => {
-        log.warn('api', 'scoped proxy credentials unavailable');
-        return null;
-    });
-    proxyTokenRequest = { key, promise };
-    try { return await promise; }
-    finally { if (proxyTokenRequest?.promise === promise) proxyTokenRequest = null; }
+    }
+
+    // A page load can produce several proxy challenges at once. Keep one
+    // credential request in flight so every challenge receives the same
+    // scoped token instead of starting competing OAuth refreshes.
+    if (!proxyTokenRequests.has(selectedServerID)) {
+        const requestGeneration = proxyCredentialGeneration;
+        const requestForServer = (async () => {
+            try {
+                const device = await proxyDeviceIdentity();
+                const res = await request<ProxyCredentialsResponse>('/api/v1/control/proxy-credentials', {
+                    method: 'POST',
+                    body: JSON.stringify({ server_id: selectedServerID, device }),
+                });
+                // The regional credential is intentionally opaque to the
+                // extension. Validate only transport bounds and endpoint
+                // binding; token structure and signature belong to Core.
+                if (requestGeneration === proxyCredentialGeneration && res &&
+                    typeof res.proxy_token === 'string' && res.proxy_token.length > 0 &&
+                    res.proxy_token.length <= 8192 &&
+                    res.proxy_endpoint?.server_id === selectedServerID && Number.isInteger(res.expires_in) &&
+                    res.expires_in > 0 && res.expires_in <= 900) {
+                    cachedProxyToken = res.proxy_token;
+                    cachedProxyServerID = selectedServerID;
+                    proxyTokenExpiresAt = Date.now() + (res.expires_in || 900) * 1000;
+                    return cachedProxyToken;
+                }
+            } catch (e) {
+                log.warn('api', 'failed to fetch scoped proxy token', e);
+            }
+
+            return null;
+        })();
+        proxyTokenRequests.set(selectedServerID, requestForServer);
+        requestForServer.finally(() => {
+            if (proxyTokenRequests.get(selectedServerID) === requestForServer) {
+                proxyTokenRequests.delete(selectedServerID);
+            }
+        });
+    }
+
+    return proxyTokenRequests.get(selectedServerID)!;
 }
 
 export {

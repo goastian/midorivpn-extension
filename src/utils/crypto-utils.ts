@@ -1,5 +1,4 @@
-// @ts-expect-error untyped JS module
-import log from './logger.js';
+import log from './logger';
 import { bufferToBase64, base64ToBuffer } from './encoding-utils';
 
 interface EncryptedData {
@@ -14,11 +13,6 @@ const DB_NAME = 'midori_vpn_keystore';
 const DB_VERSION = 1;
 const STORE_NAME = 'keys';
 const KEY_ID = 'token_encryption_key';
-
-// Legacy keys persisted by the previous PBKDF2-based implementation. We read
-// them once to migrate ciphertext, then delete them from chrome.storage.local.
-const LEGACY_SALT_KEY = 'encryptionSalt';
-const LEGACY_INSTALL_KEY = 'installEncryptionKey';
 
 let keyPromise: Promise<CryptoKey> | null = null;
 
@@ -36,20 +30,26 @@ function openDB(): Promise<IDBDatabase> {
   });
 }
 
-async function loadOrCreateKey(): Promise<CryptoKey> {
-  const candidate = await generateKey();
+async function getStoredKey(): Promise<CryptoKey | null> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.get(KEY_ID);
+    req.onsuccess = () => resolve((req.result as CryptoKey | undefined) ?? null);
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => db.close();
+  });
+}
+
+async function putStoredKey(key: CryptoKey): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
-    const request = store.get(KEY_ID);
-    let selected = candidate;
-    request.onsuccess = () => {
-      if (request.result) selected = request.result;
-      else store.add(candidate, KEY_ID);
-    };
-    tx.oncomplete = () => { db.close(); resolve(selected); };
-    tx.onabort = tx.onerror = () => { db.close(); reject(tx.error || new Error('Keystore transaction failed')); };
+    const req = store.put(key, KEY_ID);
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => { db.close(); resolve(); };
   });
 }
 
@@ -63,10 +63,20 @@ async function generateKey(): Promise<CryptoKey> {
 
 async function getOrCreateKey(): Promise<CryptoKey> {
   if (keyPromise) return keyPromise;
-  keyPromise = loadOrCreateKey().catch((error) => {
-    keyPromise = null;
-    throw error;
-  });
+  keyPromise = (async () => {
+    try {
+      const existing = await getStoredKey();
+      if (existing) return existing;
+    } catch {
+      // fall through and try to create a new one
+    }
+    const key = await generateKey();
+    try { await putStoredKey(key); }
+    catch (err) {
+      log.warn('crypto', 'failed to persist key:', (err as Error)?.message || err);
+    }
+    return key;
+  })();
   return keyPromise;
 }
 
@@ -84,53 +94,6 @@ export async function encryptToken(token: string): Promise<EncryptedData> {
   };
 }
 
-// Legacy migration: decrypt ciphertext written by the previous PBKDF2-based
-// implementation that stored its key material in chrome.storage.local. Used as
-// a one-shot fallback; the caller is expected to re-encrypt with the new key.
-async function deriveLegacyKey(passphrase: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
-  const material = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(passphrase),
-    { name: 'PBKDF2' },
-    false,
-    ['deriveKey'],
-  );
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt, iterations: 100000, hash: 'SHA-256' },
-    material,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['decrypt'],
-  );
-}
-
-async function tryLegacyDecrypt(encryptedData: EncryptedData): Promise<string | null> {
-  try {
-    const stored = await new Promise<Record<string, any>>((resolve) => {
-      chrome.storage.local.get([LEGACY_SALT_KEY, LEGACY_INSTALL_KEY], (r) => resolve(r || {}));
-    });
-    const legacyKeyB64 = stored[LEGACY_INSTALL_KEY];
-    const legacySaltB64 = stored[LEGACY_SALT_KEY];
-    if (!legacyKeyB64 || !legacySaltB64) return null;
-
-    const salt = base64ToBuffer(legacySaltB64);
-    const key = await deriveLegacyKey(legacyKeyB64, salt);
-    const iv = base64ToBuffer(encryptedData.iv);
-    const ciphertext = base64ToBuffer(encryptedData.ciphertext);
-    const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
-    return new TextDecoder().decode(decrypted);
-  } catch {
-    return null;
-  }
-}
-
-export async function purgeLegacyKeyMaterial(): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    chrome.storage.local.remove([LEGACY_SALT_KEY, LEGACY_INSTALL_KEY], () => chrome.runtime?.lastError
-      ? reject(new Error(chrome.runtime.lastError.message)) : resolve());
-  });
-}
-
 export async function decryptToken(encryptedData: EncryptedData): Promise<string> {
   try {
     const key = await getOrCreateKey();
@@ -139,8 +102,6 @@ export async function decryptToken(encryptedData: EncryptedData): Promise<string
     const decrypted = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
     return new TextDecoder().decode(decrypted);
   } catch (err) {
-    const legacy = await tryLegacyDecrypt(encryptedData);
-    if (legacy !== null) return legacy;
     log.error('crypto', 'Decryption error:', err);
     throw new Error('Failed to decrypt token', { cause: err });
   }

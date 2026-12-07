@@ -1,51 +1,108 @@
 <template>
-    <Transition name="notice">
-        <div v-if="notification.show" class="notice-layer" :class="{ full: notification.full }">
-            <div class="notification" :class="notification.notification.type" :role="notification.notification.type === 'error' ? 'alert' : 'status'">
-                <span class="notice-icon" aria-hidden="true">
-                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                        <circle cx="12" cy="12" r="9" />
-                        <path v-if="notification.notification.type === 'success'" d="m8 12 3 3 5-6" />
-                        <path v-else d="M12 7v6m0 4h.01" />
-                    </svg>
-                </span>
-                <div class="notice-copy">
-                    <h2>{{ notification.notification.title }}</h2>
-                    <p>{{ notification.notification.description }}</p>
+    <div :class="{ 'full' : notification.full}">
+        <div class="column notification ga-sm" :class="[notification?.notification.type, { 'show' : notification.show } ]">
+            <div class="row">
+                <div class="icon">
+                    <slot name="icon">
+                        <span v-if="notification?.notification.type === 'success'">✅</span>
+                        <span v-else-if="notification?.notification.type === 'error'">❌</span>
+                        <span v-else-if="notification?.notification.type === 'info'">ℹ️</span>
+                        <span v-else>🔔</span>
+                    </slot>
                 </div>
-                <button type="button" class="close-btn" aria-label="Dismiss notification" @click="$emit('close')">
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
-                </button>
+                <h3>{{ notification?.notification.title }}</h3>
+                <button class="close-btn" @click="$emit('close')">×</button>
+            </div>
+            <div class="content">
+                <p>{{ notification?.notification.description }}</p>
             </div>
         </div>
-    </Transition>
+    </div>
 </template>
 
 <script>
 import useNotificationStore from '../stores/useNotificationStore.js';
 
 export default {
-    name: 'Notification',
+    name: "Notification",
+
     emits: ['close'],
+
     data() {
-        return { notification: useNotificationStore() };
+      return {
+        notification: useNotificationStore(),
+      }
     },
 };
 </script>
 
 <style scoped>
-.notice-layer { position: absolute; inset: 0; z-index: var(--layer-notice); padding: 12px; pointer-events: none; }
-.notice-layer.full { background: rgb(6 43 32 / 18%); pointer-events: auto; }
-.notification { display: flex; align-items: flex-start; gap: 10px; padding: 15px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); box-shadow: var(--shadow-menu); pointer-events: auto; }
-.notice-icon { display: flex; color: var(--link); margin-top: 1px; }
-.notice-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-h2 { font-size: 13px; font-weight: 600; }
-p { font-size: 12px; margin-top: 5px; color: var(--muted); line-height: 1.5; }
-.notification.error { background: var(--danger-soft); border-color: #eed2d5; }
-.error .notice-icon { color: var(--danger); }
-.notification.success { background: var(--mint-soft); }
-.close-btn { width: 24px; height: 24px; border: 0; border-radius: 7px; display: grid; place-items: center; background: transparent; color: var(--muted); }
-.close-btn:hover { background: rgb(6 43 32 / 7%); color: var(--ink); }
-.notice-enter-active, .notice-leave-active { transition: opacity 180ms ease, transform 280ms var(--ease-out); }
-.notice-enter-from, .notice-leave-to { opacity: 0; transform: translateY(-10px); }
+.full {
+  position: absolute;
+  background-color: rgba(0, 0, 0, .3);
+  height: 100%;
+  width: 100%;
+  top: 0;
+}
+
+.notification {
+  position: absolute;
+  width: 100%;
+  height: 0;
+  top: 0;
+  background-color: white;
+  border-radius: 0 0 1rem 1rem;
+  box-shadow: 0 0 10px rgba(0,0,0,0.1);
+  transition: opacity 0.3s ease;
+  overflow: hidden;
+  transition: 1s height, .7s padding;
+}
+
+.notification.show {
+  height: 125px;
+  padding: 1rem;
+}
+
+.notification.error {
+  border-left: 5px solid #f44336;
+  background-color: #fdecea;
+}
+
+.notification.info {
+  border-left: 5px solid #2196f3;
+  background-color: #e8f0fe;
+}
+
+.icon {
+  font-size: 18px;
+  margin-right: 12px;
+}
+
+.content h3 {
+  margin: 0 0 4px 0;
+  font-weight: 600;
+  font-size: 16px;
+}
+
+.content p {
+  margin: 0;
+  font-size: 14px;
+  color: #555;
+}
+
+.close-btn {
+  position: absolute;
+  top: 12px;
+  right: 13px;
+  background: transparent;
+  border: none;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  color: #888;
+}
+
+.close-btn:hover {
+  color: #333;
+}
 </style>

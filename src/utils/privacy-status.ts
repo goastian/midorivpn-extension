@@ -1,6 +1,4 @@
-import { getConnectionStatus, normalizeConnectionSnapshot } from './connection-state';
-
-const LEGACY_MIDORI_PRIVACY_EXTENSION_IDS = new Set([
+const MIDORI_PRIVACY_EXTENSION_IDS = new Set([
     'midori-protection@astian.org',
     'pimgloaejdgobcgjahbgippfilfdpcfa',
 ]);
@@ -18,7 +16,7 @@ type MessageSender = {
 
 type VpnStorage = {
     store?: {
-        [key: string]: unknown;
+        state?: boolean;
     };
 };
 
@@ -28,24 +26,15 @@ export function isTrustedMidoriPrivacyRequest(
 ) {
     return message?.action === MIDORI_VPN_STATUS_ACTION &&
         message?.source === 'midori-protection' &&
-        LEGACY_MIDORI_PRIVACY_EXTENSION_IDS.has(sender?.id || '');
+        MIDORI_PRIVACY_EXTENSION_IDS.has(sender?.id || '');
 }
 
 export function getMidoriPrivacyStatus(
     storage: VpnStorage | undefined,
-    now = Date.now(),
+    updatedAt = Date.now(),
 ) {
-    const snapshot = normalizeConnectionSnapshot(storage?.store, now);
-    const state = getConnectionStatus(snapshot, now);
-    const exitVerified = state === 'connected';
     return {
-        schemaVersion: snapshot.schemaVersion,
-        state,
-        desiredState: snapshot.desiredState,
-        configurationState: snapshot.configurationState,
-        exitVerified,
-        lastVerifiedAt: exitVerified ? snapshot.verification.checkedAt : null,
-        verificationExpiresAt: exitVerified ? snapshot.verification.expiresAt : null,
-        updatedAt: snapshot.updatedAt,
+        state: storage?.store?.state === true ? 'connected' : 'off',
+        updatedAt,
     };
 }

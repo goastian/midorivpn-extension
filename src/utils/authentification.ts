@@ -1,30 +1,19 @@
-// @ts-expect-error untyped JS module
-import log from './logger.js';
+import { disableBadge } from './badge';
+import { clearTokens, PROXY_DEVICE_IDENTITY_KEY } from '../lib/api';
+import { clearPkceTransactions, storePkceTransaction } from '../lib/pkce';
+import log from './logger';
 
-const API_URL = process.env.API_URL || '';
-const AUTHENTIK_ISSUER = process.env.AUTHENTIK_ISSUER || '';
-const AUTHENTIK_AUTHORIZATION_URL = process.env.AUTHENTIK_AUTHORIZATION_URL || '';
-const CLIENT_ID = process.env.AUTHENTIK_CLIENT_ID || '';
+// webpack.config.js rejects the build unless all of these values are present.
+const API_URL = process.env.API_URL as string;
+const AUTHENTIK_ISSUER = process.env.AUTHENTIK_ISSUER as string;
+const AUTHENTIK_AUTHORIZATION_URL = process.env.AUTHENTIK_AUTHORIZATION_URL as string;
+const CLIENT_ID = process.env.AUTHENTIK_CLIENT_ID as string;
 
 if (!AUTHENTIK_ISSUER || !CLIENT_ID) {
   log.warn('auth', 'Missing AUTHENTIK_ISSUER or AUTHENTIK_CLIENT_ID in .env configuration');
 }
 
-// REDIRECT_URI resolution order:
-//   1. AUTHENTIK_REDIRECT_URI (legacy full URL — kept for backward compat)
-//   2. PUBLIC_BASE_URL + EXTENSION_CALLBACK_PATH (new configurable scheme)
-// One of the two must be set; the build will silently use an empty string
-// otherwise, which will be caught by the PKCE state-mismatch error at runtime.
-function resolveRedirectURI(): string {
-  if (process.env.AUTHENTIK_REDIRECT_URI) {
-    return process.env.AUTHENTIK_REDIRECT_URI;
-  }
-  const base = (process.env.PUBLIC_BASE_URL || '').replace(/\/+$/, '');
-  const path = process.env.EXTENSION_CALLBACK_PATH || '/extension/callback';
-  return base ? base + path : '';
-}
-
-const REDIRECT_URI = resolveRedirectURI();
+const REDIRECT_URI = process.env.AUTHENTIK_REDIRECT_URI as string;
 
 function trimTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
@@ -72,25 +61,16 @@ async function codeChallenge(): Promise<{ verifier: string; challenge: string }>
   return { verifier, challenge: base64urlencode(hashed) };
 }
 
-async function storePkce(state: string, verifier: string): Promise<void> {
-  const data = { pkce_state: state, pkce_verifier: verifier };
-  if (typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
-    await chrome.storage.local.set(data);
-  }
-  if (typeof chrome !== 'undefined' && chrome.storage?.session?.set) {
-    try {
-      await chrome.storage.session.set(data);
-    } catch (_) { /* ignore */ }
-  }
-}
-
 class Auth {
   async signIn() {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local?.remove) {
+      await chrome.storage.local.remove(['auth_error']);
+    }
     const state = generateCode(40);
     const { verifier, challenge } = await codeChallenge();
 
     // Store PKCE + state safely
-    await storePkce(state, verifier);
+    await storePkceTransaction(state, verifier);
 
     const authorizationEndpoint = resolveAuthorizationEndpoint();
     if (!authorizationEndpoint) {
@@ -99,7 +79,7 @@ class Auth {
     }
 
     if (!REDIRECT_URI) {
-      log.error('auth', 'Missing redirect URI: set AUTHENTIK_REDIRECT_URI or PUBLIC_BASE_URL + EXTENSION_CALLBACK_PATH');
+      log.error('auth', 'Missing redirect URI: set AUTHENTIK_REDIRECT_URI');
       throw new Error('Configuración de URL de redirección no encontrada (REDIRECT_URI)');
     }
 
@@ -114,7 +94,7 @@ class Auth {
     });
 
     const url = `${authorizationEndpoint}?${queryParams.toString()}`;
-    log.info('auth', 'Opening sign in URL:', url);
+    log.info('auth', 'Opening the browser sign-in flow');
 
     if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
       chrome.tabs.create({ url }, () => {
@@ -128,15 +108,24 @@ class Auth {
   }
 
   async logout() {
-    await new Promise<void>((resolve, reject) => {
-      chrome.runtime.sendMessage({ type: 'logout' }, (response) => {
-        if (chrome.runtime.lastError || !response?.success) {
-          reject(new Error(chrome.runtime.lastError?.message || response?.error || 'Could not sign out'));
-          return;
-        }
-        resolve();
+    try {
+      await new Promise<void>((resolve) => {
+        chrome.runtime.sendMessage({ type: 'disconnectProxy' }, () => {
+          void chrome.runtime.lastError;
+          resolve();
+        });
       });
-    });
+    } catch { /* ignore */ }
+
+    await clearTokens();
+    await clearPkceTransactions();
+    if (typeof chrome !== 'undefined' && chrome.storage?.local?.remove) {
+      // Logout clears account/session data, never installation identity. Do
+      // not clear then restore: that can race a background credential request.
+      const stored = await chrome.storage.local.get(null);
+      await chrome.storage.local.remove(Object.keys(stored).filter(key => key !== PROXY_DEVICE_IDENTITY_KEY));
+    }
+    disableBadge();
     if (typeof window !== 'undefined' && window.close) {
       window.close();
     }

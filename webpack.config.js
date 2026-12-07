@@ -1,7 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { createManifest } = require('./config/manifest');
-const Dotenv = require('dotenv-webpack');
+const { merge } = require('webpack-merge');
 const { VueLoaderPlugin } = require('vue-loader');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
 const CopyWebpackPlugin = require('copy-webpack-plugin');
@@ -9,21 +8,34 @@ const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 
 const webpack = require('webpack');
 const { app_env, browser } = require('./config/config.js');
+const { parseProbeOrigins } = require('./config/probe-origins.js');
+const EDGE_PROBE_ORIGINS = parseProbeOrigins(process.env.EDGE_PROBE_ORIGINS);
 
-const defaultDomain = app_env === 'production' ? 'vpn.astian.org' : 'vpn.dorrejo.com';
-const defaultBaseUrl = `https://${defaultDomain}`;
+const requiredEnvironment = [
+  'APP_ENV',
+  'API_URL',
+  'ACCOUNT_URL',
+  'PUBLIC_BASE_URL',
+  'AUTHENTIK_ISSUER',
+  'AUTHENTIK_AUTHORIZATION_URL',
+  'AUTHENTIK_CLIENT_ID',
+  'AUTHENTIK_REDIRECT_URI',
+];
+const missingEnvironment = requiredEnvironment.filter((name) => !process.env[name]?.trim());
+if (missingEnvironment.length > 0) {
+  throw new Error(`Missing required extension environment: ${missingEnvironment.join(', ')}`);
+}
 
-const API_URL = process.env.API_URL || defaultBaseUrl;
-const ACCOUNT_URL = process.env.ACCOUNT_URL || defaultBaseUrl;
-const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL || defaultBaseUrl;
-
-// Authentik Identity Provider (accounts.astian.org)
-const AUTHENTIK_ISSUER = process.env.AUTHENTIK_ISSUER || 'https://accounts.astian.org/application/o/elrealplatano/';
-const AUTHENTIK_AUTHORIZATION_URL = process.env.AUTHENTIK_AUTHORIZATION_URL || 'https://accounts.astian.org/application/o/authorize/';
-const AUTHENTIK_CLIENT_ID = process.env.AUTHENTIK_CLIENT_ID || 'Wbc5hsIaK6kDp4cCFvzTtgAnEc5qNfWWARMmYXTn';
-
-const EXTENSION_CALLBACK_PATH = process.env.EXTENSION_CALLBACK_PATH || '/extension/callback';
-const AUTHENTIK_REDIRECT_URI = process.env.AUTHENTIK_REDIRECT_URI || `${defaultBaseUrl}/extension/callback`;
+const API_URL = process.env.API_URL.trim();
+const ACCOUNT_URL = process.env.ACCOUNT_URL.trim();
+const PUBLIC_BASE_URL = process.env.PUBLIC_BASE_URL.trim();
+const AUTHENTIK_ISSUER = process.env.AUTHENTIK_ISSUER.trim();
+const AUTHENTIK_AUTHORIZATION_URL = process.env.AUTHENTIK_AUTHORIZATION_URL.trim();
+const AUTHENTIK_CLIENT_ID = process.env.AUTHENTIK_CLIENT_ID.trim();
+const AUTHENTIK_REDIRECT_URI = process.env.AUTHENTIK_REDIRECT_URI.trim();
+const APP_NAME = process.env.APP_NAME?.trim() || 'MidoriVPN';
+const DEBUG_DIAG = process.env.DEBUG_DIAG === 'true';
+const PERMISSIONS_CLOSE_DELAY_SECONDS = process.env.PERMISSIONS_CLOSE_DELAY_SECONDS?.trim() || '5';
 
 function safeOrigin(value) {
   if (!value) return null;
@@ -36,7 +48,7 @@ function safeOrigin(value) {
 }
 
 function buildExtensionPagesCsp() {
-  const origins = new Set();
+  const origins = new Set(EDGE_PROBE_ORIGINS);
   [API_URL, ACCOUNT_URL, AUTHENTIK_ISSUER, AUTHENTIK_AUTHORIZATION_URL]
     .map(safeOrigin)
     .filter(Boolean)
@@ -64,7 +76,18 @@ function buildExtensionPagesCsp() {
 function manifestMerge(fileMain, fileBrowser) {
   const main = JSON.parse(fs.readFileSync(fileMain, 'utf8'));
   const browserManifest = JSON.parse(fs.readFileSync(fileBrowser, 'utf8'));
-  const manifest = createManifest(browser, main, browserManifest);
+  const manifest = merge(main, browserManifest);
+
+  if (manifest.background && Array.isArray(manifest.background.scripts)) {
+    manifest.background.scripts = Array.from(new Set(manifest.background.scripts));
+  }
+
+  if (browser === 'firefox') {
+    delete manifest.background?.service_worker;
+  } else {
+    delete manifest.background?.scripts;
+    delete manifest.browser_specific_settings;
+  }
 
   // All MidoriVPN permissions are required at install time. Promote anything
   // that may still live under optional_* into the required sets so the browser
@@ -97,11 +120,15 @@ const config = {
   mode: app_env,
   entry: {
     popup: './src/main.js',
-    background: path.join(__dirname, 'src', 'background', 'index.js'),
+    background: path.join(__dirname, 'src', 'background', 'index.ts'),
     welcome: path.join(__dirname, 'src', 'welcome.js'),
   },
   output: {
     path: path.join(__dirname, 'dist'),
+    globalObject: 'globalThis',
+    environment: {
+      globalThis: true,
+    },
     filename: ({ chunk }) => {
       if (chunk.name == 'background') {
         return '[name].js';
@@ -117,7 +144,7 @@ const config = {
         test: /\.css$/,
         use: [
           MiniCssExtractPlugin.loader,
-          { loader: 'css-loader', options: { url: { filter: (url) => !url.startsWith('/brand/') } } },
+          { loader: 'css-loader' },
         ]
       },
       {
@@ -142,7 +169,6 @@ const config = {
     extensions: ['.ts', '.js'],
   },
   plugins: [
-    new Dotenv({ systemvars: true }),
     new webpack.DefinePlugin({
       'process.env.API_URL': JSON.stringify(API_URL),
       'process.env.ACCOUNT_URL': JSON.stringify(ACCOUNT_URL),
@@ -151,9 +177,12 @@ const config = {
       'process.env.AUTHENTIK_CLIENT_ID': JSON.stringify(AUTHENTIK_CLIENT_ID),
       'process.env.AUTHENTIK_AUTHORIZATION_URL': JSON.stringify(AUTHENTIK_AUTHORIZATION_URL),
       'process.env.AUTHENTIK_REDIRECT_URI': JSON.stringify(AUTHENTIK_REDIRECT_URI),
-      'process.env.EXTENSION_CALLBACK_PATH': JSON.stringify(EXTENSION_CALLBACK_PATH),
       'process.env.APP_ENV': JSON.stringify(app_env),
       'process.env.BROWSER': JSON.stringify(browser),
+      'process.env.APP_NAME': JSON.stringify(APP_NAME),
+      'process.env.NODE_ENV': JSON.stringify(app_env),
+      'process.env.DEBUG_DIAG': JSON.stringify(String(DEBUG_DIAG)),
+      'process.env.PERMISSIONS_CLOSE_DELAY_SECONDS': JSON.stringify(PERMISSIONS_CLOSE_DELAY_SECONDS),
     }),
     new VueLoaderPlugin(),
     new HtmlWebpackPlugin({
@@ -178,7 +207,7 @@ const config = {
       patterns: [
         {
           from: path.join(__dirname, 'manifest', 'main.json'),
-          to: 'manifest.json',
+          to: path.join(__dirname, 'dist', 'manifest.json'),
           force: true,
           transform(_path, _content) {
             return Buffer.from(
@@ -191,11 +220,7 @@ const config = {
         },
         {
           from: path.join(__dirname, 'compressed-assets'),
-          to: 'icons'
-        },
-        {
-          from: path.join(__dirname, 'public', 'brand'),
-          to: 'brand'
+          to: path.join(__dirname, 'dist', 'icons')
         }
       ]
     }),

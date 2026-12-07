@@ -4,74 +4,331 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Welcome to MidoriVPN</title>
-    <link rel="icon" href="/icons/icon32.png" type="image/png" />
-    <link rel="stylesheet" href="/brand/theme.css" />
     <style>
       *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-      body { font-family: 'Segoe UI', Selawik, Arial, sans-serif; background: linear-gradient(180deg, var(--mint), var(--paper)); color: var(--ink); min-height: 100dvh; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 32px; padding: 108px 24px 48px; -webkit-font-smoothing: antialiased; }
-      button, a { font: inherit; touch-action: manipulation; transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, transform 320ms var(--ease-out); }
-      button { cursor: pointer; }
-      :focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
-      button:not(:disabled):active, a:active { transform: scale(.98); }
-      button:disabled { opacity: .65; cursor: wait; }
-      .welcome-brand { position: absolute; left: 32px; top: 26px; display: flex; align-items: center; gap: 18px; }
-      .welcome-brand img { width: 84px; height: auto; }
-      .welcome-brand .vpn-wordmark { width: 150px; border-left: 1px solid #b9cec1; padding-left: 18px; }
-      .lang-bar { position: absolute; top: 24px; right: 32px; display: flex; gap: 6px; }
-      .lang-btn { background: transparent; border: 1px solid transparent; border-radius: 999px; padding: 8px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
-      .lang-btn:hover { background: var(--mint-soft); color: var(--link); }
-      .lang-btn.active { border-color: #a8cdb9; color: var(--button); background: var(--paper); }
-      .card { background: var(--paper); border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 18px 60px rgb(6 43 32 / 6%); max-width: 480px; width: 100%; padding: 32px; text-align: center; animation: rise-in 550ms var(--ease-out) both; }
-      .logo { width: 64px; height: 64px; margin: 0 auto 16px; display: block; }
-      h1 { font-size: 30px; font-weight: 300; letter-spacing: -.03em; line-height: 1.15; margin-bottom: 12px; text-wrap: balance; }
-      .subtitle { font-size: 14px; color: var(--muted); margin-bottom: 24px; line-height: 1.6; }
-      .permission-box { background: var(--paper-soft); border-radius: 16px; padding: 20px; text-align: left; margin-bottom: 24px; }
-      .permission-box h2 { font-size: 14px; font-weight: 600; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; }
-      .permission-box svg { flex-shrink: 0; color: var(--accent); }
-      .perm-item { display: flex; align-items: flex-start; gap: 9px; margin-bottom: 12px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: #f0fdf4;
+        background-image:
+          radial-gradient(ellipse at 15% 50%, rgba(34,197,94,.12) 0%, transparent 55%),
+          radial-gradient(ellipse at 85% 20%, rgba(22,163,74,.08) 0%, transparent 50%),
+          radial-gradient(ellipse at 50% 100%, rgba(21,128,61,.06) 0%, transparent 60%);
+        min-height: 100vh;
+        display: flex;
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 2.5rem;
+        padding: 4rem 2rem 3rem;
+      }
+
+      .lang-bar {
+        position: fixed;
+        top: 1rem;
+        right: 1.25rem;
+        display: flex;
+        gap: .3rem;
+      }
+
+      .lang-btn {
+        background: #fff;
+        border: 1px solid #dbe4ef;
+        border-radius: .4rem;
+        padding: .28rem .6rem;
+        font-size: .78rem;
+        font-weight: 600;
+        color: #64748b;
+        cursor: pointer;
+        transition: border-color .15s, color .15s;
+      }
+      .lang-btn:hover { border-color: #16a34a; color: #15803d; }
+      .lang-btn.active { border-color: #16a34a; color: #15803d; background: #f0fdf4; }
+
+      .card {
+        flex: none;
+        background: #fff;
+        border-radius: 1.25rem;
+        box-shadow: 0 20px 60px rgba(15,23,42,.12);
+        max-width: 480px;
+        width: 100%;
+        padding: 2.5rem 2.5rem 2rem;
+        text-align: center;
+      }
+
+      .logo {
+        width: 72px;
+        height: 72px;
+        margin: 0 auto 1.25rem;
+        display: block;
+      }
+
+      h1 {
+        font-size: 1.5rem;
+        color: #0f172a;
+        font-weight: 700;
+        margin-bottom: .5rem;
+      }
+
+      .subtitle {
+        font-size: .95rem;
+        color: #64748b;
+        margin-bottom: 2rem;
+        line-height: 1.55;
+      }
+
+      .permission-box {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: .75rem;
+        padding: 1.1rem 1.25rem;
+        text-align: left;
+        margin-bottom: 1.75rem;
+      }
+
+      .permission-box h2 {
+        font-size: .9rem;
+        font-weight: 600;
+        color: #1e293b;
+        margin-bottom: .75rem;
+        display: flex;
+        align-items: center;
+        gap: .45rem;
+      }
+
+      .permission-box h2 svg { flex-shrink: 0; color: #16a34a; }
+
+      .perm-item {
+        display: flex;
+        align-items: flex-start;
+        gap: .6rem;
+        margin-bottom: .55rem;
+        font-size: .85rem;
+        color: #475569;
+        line-height: 1.45;
+      }
       .perm-item:last-child { margin-bottom: 0; }
-      .perm-item svg { margin-top: 3px; }
-      #btn-grant { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 48px; border: 0; border-radius: 999px; background: var(--button); color: var(--paper); font-size: 14px; font-weight: 600; padding: 12px 20px; }
-      #btn-grant:hover:not(:disabled) { background: var(--button-hover); }
-      #btn-skip { margin-top: 12px; background: transparent; border: 0; color: var(--muted); padding: 8px 16px; border-radius: 999px; font-size: 13px; }
-      #btn-skip:hover { background: var(--paper-soft); color: var(--ink); }
-      .desktop-banner { width: 100%; max-width: 370px; padding: 24px; animation: rise-in 550ms 80ms var(--ease-out) both; }
-      .desktop-badge { display: inline-flex; align-items: center; gap: 8px; color: var(--link); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 20px; }
-      .desktop-badge-dot { width: 18px; height: 1px; background: currentColor; }
-      .desktop-banner h3 { font-size: 36px; font-weight: 300; line-height: 1.12; letter-spacing: -.035em; margin-bottom: 16px; text-wrap: balance; }
-      .desktop-banner h3 em { font-style: normal; font-weight: 600; }
-      .desktop-banner p { font-size: 14px; color: var(--muted); line-height: 1.65; margin-bottom: 20px; }
-      .desktop-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
-      .desktop-pill { display: inline-flex; align-items: center; gap: 5px; background: rgb(255 255 255 / 60%); border: 1px solid #cce3d6; border-radius: 8px; padding: 6px 9px; font-size: 11px; color: var(--link); }
-      .desktop-banner-cta { display: flex; align-items: center; justify-content: center; gap: 8px; background: transparent; border: 1px solid #9fc3ae; color: var(--button); font-size: 14px; font-weight: 600; border-radius: 999px; padding: 12px 20px; text-decoration: none; margin-bottom: 12px; }
-      .desktop-banner-cta:hover { background: var(--paper); border-color: var(--link); transform: translateY(-2px); }
-      .desktop-platforms { text-align: center; color: var(--muted); font-size: 11px; }
-      .status { display: none; align-items: flex-start; justify-content: center; gap: 8px; padding: 12px; border-radius: 12px; font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
-      .status svg { flex-shrink: 0; margin-top: 2px; }
-      .status.visible { display: flex; animation: rise-in 250ms var(--ease-out) both; }
-      .status.success { background: var(--mint-soft); color: var(--link); }
-      .status.error { background: var(--danger-soft); color: var(--danger); }
-      @keyframes rise-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
-      @media (max-width: 640px) {
-        body { padding: 100px 16px 32px; gap: 24px; }
-        .welcome-brand { left: 20px; top: 24px; gap: 10px; }
-        .welcome-brand img { width: 64px; }
-        .welcome-brand .vpn-wordmark { width: 115px; padding-left: 10px; }
-        .lang-bar { right: 16px; top: 18px; gap: 0; }
-        .lang-btn { padding: 8px; }
-        .card { padding: 24px 20px; order: -1; }
-        .desktop-banner { padding: 16px; }
+
+      .perm-item svg { flex-shrink: 0; margin-top: .1rem; color: #22c55e; }
+
+      #btn-grant {
+        display: inline-flex;
+        align-items: center;
+        gap: .5rem;
+        background: linear-gradient(135deg, #16a34a 0%, #22c55e 100%);
+        color: #fff;
+        font-size: 1rem;
+        font-weight: 600;
+        border: none;
+        border-radius: .65rem;
+        padding: .8rem 2.2rem;
+        cursor: pointer;
+        transition: background .15s, transform .1s, box-shadow .15s;
+        width: 100%;
+        justify-content: center;
+        margin-bottom: .85rem;
+        box-shadow: 0 4px 18px rgba(22,163,74,.35);
       }
-      @media (prefers-reduced-motion: reduce) {
-        *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+      #btn-grant:hover { background: linear-gradient(135deg, #15803d 0%, #16a34a 100%); box-shadow: 0 6px 24px rgba(22,163,74,.45); }
+      #btn-grant:active { transform: scale(.98); }
+      #btn-grant:disabled { background: #94a3b8; box-shadow: none; cursor: default; }
+
+      #btn-skip {
+        background: none;
+        border: none;
+        color: #94a3b8;
+        font-size: .8rem;
+        cursor: pointer;
+        text-decoration: underline;
+        text-underline-offset: 2px;
       }
+      #btn-skip:hover { color: #64748b; }
+
+      /* ── Desktop client promo banner ──────────────────────────────────── */
+      @keyframes pulse-dot {
+        0%, 100% { opacity: 1;  transform: scale(1); }
+        50%       { opacity: .5; transform: scale(.7); }
+      }
+      @keyframes float-orb {
+        0%, 100% { transform: translateY(0) scale(1); }
+        50%       { transform: translateY(-12px) scale(1.04); }
+      }
+
+      .desktop-banner {
+        flex: none;
+        width: 100%;
+        max-width: 400px;
+        background: linear-gradient(150deg, #14532d 0%, #15803d 35%, #16a34a 72%, #22c55e 100%);
+        border-radius: 1.5rem;
+        padding: 2rem 1.85rem 1.75rem;
+        color: #fff;
+        text-align: left;
+        box-shadow:
+          0 24px 64px rgba(21,128,61,.45),
+          0 0 0 1px rgba(255,255,255,.12),
+          inset 0 1px 0 rgba(255,255,255,.2);
+        position: relative;
+        overflow: hidden;
+      }
+
+      /* Mesh dot pattern overlay */
+      .desktop-banner::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background-image:
+          radial-gradient(circle at 100% 0%,   rgba(255,255,255,.18) 0%, transparent 50%),
+          radial-gradient(circle at 0%   100%,  rgba(20,83,45,.4)     0%, transparent 55%),
+          radial-gradient(1.5px 1.5px at 12% 18%, rgba(255,255,255,.55) 0%, transparent 100%),
+          radial-gradient(1.5px 1.5px at 34%  8%, rgba(255,255,255,.45) 0%, transparent 100%),
+          radial-gradient(1px   1px   at 60% 22%, rgba(255,255,255,.5)  0%, transparent 100%),
+          radial-gradient(1px   1px   at 82%  5%, rgba(255,255,255,.5)  0%, transparent 100%),
+          radial-gradient(1px   1px   at 90% 40%, rgba(255,255,255,.35) 0%, transparent 100%),
+          radial-gradient(1px   1px   at 20% 78%, rgba(255,255,255,.35) 0%, transparent 100%),
+          radial-gradient(1px   1px   at 72% 85%, rgba(255,255,255,.4)  0%, transparent 100%);
+        pointer-events: none;
+      }
+
+      /* Floating glow orb — azul claro Midori */
+      .desktop-banner::after {
+        content: '';
+        position: absolute;
+        top: -70px;
+        right: -50px;
+        width: 220px;
+        height: 220px;
+        background: radial-gradient(circle, rgba(187,247,208,.4) 0%, rgba(74,222,128,.15) 50%, transparent 70%);
+        pointer-events: none;
+        animation: float-orb 6s ease-in-out infinite;
+      }
+
+      .desktop-banner-inner { position: relative; z-index: 1; }
+
+      /* Badge */
+      .desktop-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: .35rem;
+        background: rgba(255,255,255,.22);
+        border: 1px solid rgba(255,255,255,.45);
+        border-radius: 2rem;
+        padding: .22rem .75rem;
+        font-size: .68rem;
+        font-weight: 700;
+        letter-spacing: .09em;
+        color: #fff;
+        text-transform: uppercase;
+        margin-bottom: 1.1rem;
+        backdrop-filter: blur(4px);
+      }
+      .desktop-badge-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #bfefff;
+        flex-shrink: 0;
+        animation: pulse-dot 1.8s ease-in-out infinite;
+      }
+
+      /* Headline */
+      .desktop-banner h3 {
+        font-size: 1.45rem;
+        font-weight: 800;
+        line-height: 1.2;
+        color: #fff;
+        margin-bottom: .7rem;
+        letter-spacing: -.025em;
+        text-shadow: 0 1px 12px rgba(20,83,45,.4);
+      }
+      .desktop-banner h3 em {
+        font-style: normal;
+        background: linear-gradient(90deg, #dcfce7 0%, #bbf7d0 60%, #fff 100%);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        background-clip: text;
+      }
+
+      /* Description */
+      .desktop-banner p {
+        font-size: .855rem;
+        color: rgba(255,255,255,.82);
+        line-height: 1.65;
+        margin-bottom: 1.2rem;
+      }
+
+      /* Feature pills */
+      .desktop-pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: .4rem;
+        margin-bottom: 1.35rem;
+      }
+      .desktop-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: .28rem;
+        background: rgba(255,255,255,.18);
+        border: 1px solid rgba(255,255,255,.32);
+        border-radius: 2rem;
+        padding: .28rem .72rem;
+        font-size: .74rem;
+        font-weight: 600;
+        color: #fff;
+        white-space: nowrap;
+        backdrop-filter: blur(4px);
+      }
+
+      /* CTA */
+      .desktop-banner-cta {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: .5rem;
+        background: #fff;
+        color: #15803d;
+        font-size: .92rem;
+        font-weight: 700;
+        border-radius: .75rem;
+        padding: .82rem 1.5rem;
+        text-decoration: none;
+        transition: background .18s ease, transform .15s ease, box-shadow .2s ease;
+        box-shadow: 0 4px 22px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.9);
+        letter-spacing: .01em;
+        margin-bottom: .95rem;
+      }
+      .desktop-banner-cta:hover {
+        background: #f0fdf4;
+        transform: translateY(-2px);
+        box-shadow: 0 10px 32px rgba(0,0,0,.22);
+      }
+      .desktop-banner-cta:active { transform: scale(.97); }
+
+      /* Platforms */
+      .desktop-platforms {
+        text-align: center;
+        font-size: .72rem;
+        color: rgba(255,255,255,.6);
+        letter-spacing: .03em;
+      }
+
+      .status {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        gap: .5rem;
+        padding: .75rem 1rem;
+        border-radius: .6rem;
+        font-size: .875rem;
+        font-weight: 500;
+        margin-bottom: 1rem;
+      }
+      .status.visible { display: flex; }
+      .status.success { background: #f0fdf4; color: #16a34a; border: 1px solid #bbf7d0; }
+      .status.error   { background: #fff1f2; color: #dc2626; border: 1px solid #fecaca; }
     </style>
   </head>
   <body>
-    <header class="welcome-brand" aria-label="Astian MidoriVPN">
-      <img src="/brand/astian-logo.webp" alt="Astian" />
-      <img src="/icons/logo.png" class="vpn-wordmark" alt="MidoriVPN" />
-    </header>
     <!-- Language switcher -->
     <div class="lang-bar">
       <button class="lang-btn active" data-lang="es">ES</button>
@@ -79,7 +336,7 @@
     </div>
 
     <!-- Desktop client promo banner -->
-    <div id="desktop-section" class="desktop-banner">
+    <div class="desktop-banner">
       <div class="desktop-banner-inner">
 
         <!-- Badge -->
@@ -105,10 +362,10 @@
         </div>
 
         <!-- CTA -->
-        <a id="desktop-cta" class="desktop-banner-cta" href="https://vpn.astian.org/download" target="_blank" rel="noopener noreferrer">
+        <a id="desktop-cta" class="desktop-banner-cta" href="#" target="_blank" rel="noopener noreferrer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <path d="M12 15V3m0 12-4-4m4 4 4-4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M3 20h18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+            <path d="M12 15V3m0 12-4-4m4 4 4-4" stroke="#15803d" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M3 20h18" stroke="#15803d" stroke-width="2.5" stroke-linecap="round"/>
           </svg>
           <span id="t-desktop-btn"></span>
         </a>
@@ -151,13 +408,13 @@
         </div>
       </div>
 
-      <div id="status-ok" class="status success" role="status">
+      <div id="status-ok" class="status success">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
           <path d="M20 6 9 17l-5-5" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         <span id="t-status-ok"></span>
       </div>
-      <div id="status-err" class="status error" role="alert">
+      <div id="status-err" class="status error">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
           <path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
@@ -172,5 +429,6 @@
       </button>
       <button id="btn-skip"><span id="t-btn-skip"></span></button>
     </div>
+    <script src="welcome.js"></script>
   </body>
 </html>

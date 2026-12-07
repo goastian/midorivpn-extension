@@ -1,123 +1,121 @@
-<div style="text-align: center;">
-    <img src="./public/icons/icon128.png" />
-</div>
+# MidoriVPN browser extension 2.0.0
 
-<h1 style="text-align: center;">Midorivpn-extension</h1>
+Firefox and Chromium extension that routes browser traffic through an authenticated HTTPS CONNECT gateway. It is a browser proxy client, not a device-wide WireGuard client.
 
-<p style="text-align: center">
-  <img alt="Chrome" src="https://img.shields.io/badge/Chrome-Supported-brightgreen?logo=googlechrome" />
-  <img alt="Firefox" src="https://img.shields.io/badge/Firefox-Supported-orange?logo=firefox-browser" />
-  <img alt="Vue.js" src="https://img.shields.io/badge/Built%20with-Vue.js-42b883?logo=vue.js" />
-  <img alt="Pinia" src="https://img.shields.io/badge/State-Pinia-yellow?logo=pinia" />
-  <img alt="Webpack" src="https://img.shields.io/badge/Bundler-Webpack-1c78c0?logo=webpack" />
-  <img alt="License" src="https://img.shields.io/badge/License-AGPLv3-blue.svg" />
-</p>
+## Release status
 
+| Category | Current state |
+|---|---|
+| Implemented | OAuth/PKCE, encrypted session storage, fail-closed proxy runtime and separate Firefox/Midori and Chromium bundles are present and covered by repository checks. |
+| Certified | Existing browser E2E and package-lint evidence is tied to the tested environment and exact candidate; it does not mean the current source is store-published. |
+| Pending | 2.0.0 remains **Unreleased**. Final reproducible packages, store review and independent regional proxy validation remain separate gates. |
 
-A modern and lightweight VPN extension built with **Vue**, **Pinia**, and **Webpack**, compatible with **Chrome** and **Firefox**.
-It provides traffic redirection through configurable HTTP/S proxy servers and allows easy configuration switching based on the environment (`development`, `production`) and the browser.
+## Security properties
 
-The popup and welcome page share Astian's visual identity through `public/brand/theme.css`: mint surfaces, dark green controls, and locally bundled Selawik fonts. The font license is included in `public/brand/fonts/Selawik-OFL.txt`. The popup uses a 360 × 560 layout, adapts to touch screens, and respects `prefers-reduced-motion`. The location selector supports arrow keys, Home, End, Enter, and Escape.
+- OAuth 2.0 Authorization Code + PKCE with strict callback origin, path and
+  state validation; simultaneous sign-in flows retain independent, bounded
+  verifier transactions.
+- Access/refresh tokens encrypted with AES-GCM using a non-extractable key stored by IndexedDB; no password-derived or cleartext persistence fallback.
+- Production CSP denies every source by default and permits configured API,
+  identity and explicit regional health-probe origins. Set `EDGE_PROBE_ORIGINS`
+  to every independent Core origin used by this build, comma separated, HTTPS
+  only and without paths or wildcards. A new regional origin requires a new
+  validated extension build; the API cannot broaden CSP dynamically.
+- Logout clears account data and pending OAuth flows without rotating the
+  installation UUID. Download suggestions do not inspect GPU identifiers or
+  request high-entropy browser client hints.
+- Proxy routing is available only when the selected server advertises an enabled, healthy normalized `proxy` transport.
+- Automatic mode requests the fail-closed `proxy` candidate contract, requires
+  three successful HTTPS health probes per candidate and chooses the lowest
+  median RTT. Manual mode remains pinned to the selected server.
+- There is no implicit host, scheme or port fallback.
+- Proxy authentication uses a short-lived `vpn-proxy` token; a general OAuth access token is never sent to the proxy.
+- Missing credentials/permissions/configuration fail closed through a loopback black-hole proxy instead of leaking traffic directly while the VPN toggle is on.
+- Three nearby proxy errors start recovery. Retry state and bounded
+  5/10/20/40/60-second backoff survive service-worker restarts; isolated
+  errors do not accumulate indefinitely.
 
-After building, run `npm run test:popup` on Linux with Firefox and Xvfb installed. This opens the actual toolbar popup in an isolated temporary profile and checks its size with and without a session. To check Midori, run `npm run test:popup -- --binary /usr/bin/midori`. The test substitutes only the background in a temporary copy, uses local fixture data, and leaves the installed extension and browser profiles untouched. ImageMagick's `import`, when installed, saves screenshots under `/tmp/midorivpn-popup-regression`.
+## Toolchain
 
+- Node.js 24 LTS and npm 12.
+- Vue 3, Pinia 4, Webpack 5 and Babel 8.
+- TypeScript 6.0.3, Vitest 5, jsdom 30 and ESLint 10.
 
-## 🚀 Key Features
+TypeScript 7 remains blocked by the current `typescript-eslint` `<6.1` peer contract.
 
-- 🔐 Traffic redirection through proxies (VPN mode).
-- 🌍 Cross-platform support: **Chrome** and **Firefox**.
-- ⚙️ Dynamic configuration using `.env` files.
-- 📦 Automated build with Webpack + ready-to-publish ZIP.
-- 💾 Persistent storage using `Pinia` + `chrome.storage`.
-- 🧩 Modern interface built with **Vue 3**.
+## Rootless development
 
----
-
-## 🖥️ Demo / Preview
-
-<p align="center">
-  <img src="./public/midori-extension.png" alt="Extension Preview" width="100%" />
-</p>
-
-[watch demo on YouTube](https://www.youtube.com/embed/83VCygYjnVE?si=lTGSfOZFGnyZ4y3T)
-
----
-
-## 🏁 Getting Started
-
-This section will help you set up the VPN Extension project on your local machine for development and testing purposes.
-
-### ✅ Prerequisites
-
-Make sure you have the following installed on your system:
-
-- [Node.js](https://nodejs.org/) (22.15+ on the 22.x line, 24.x, or 26+). CI uses Node 22.x; `@types/node` follows that runtime.
-- [npm](https://www.npmjs.com/)
-- A Chromium-based browser (e.g. Chrome, Edge) or Firefox
-
-To verify if you have Node.js and npm installed:
+Create the local `.env` from `.env.example`; never commit client IDs, callback
+origins or API endpoints that belong only to a deployment. The pinned rootless
+runner discovers this repository either below the Core checkout or beside it.
+Point `CORE_REPO` at Core with an absolute path, then run from this directory:
 
 ```bash
-node -v
-npm -v
-```
-If not installed, download and install them from the official website.
-
----
-
-## 🧰 Local Installation and Setup
-This section explains how to clone the repository and run the project in local development mode.
-
-## 📥 Clone the repository
-```bash
-git clone https://github.com/goastian/midorivpn-extension
-cd midorivpn-extension
+CORE_REPO=/absolute/path/to/midori-vpn-core
+bash "$CORE_REPO/scripts/pod.sh" npm ci
+bash "$CORE_REPO/scripts/pod.sh" npm run check
+bash "$CORE_REPO/scripts/pod.sh" npm audit --audit-level=high
 ```
 
-## 📦 Install dependencies
-Use npm to install the required packages:
+The check runs strict type checking, lint with zero warnings, the gate against
+programmatic popup opening, unit tests and both production bundles.
+
+GitHub CI uses reserved `example.test` origins and a test public client ID,
+without deployment Secrets or Variables. It validates production-mode bundles
+for public branches and forks; those bundles are not configured for a live VPN
+and are not release candidates. Release and store workflows remain separate
+and require explicit real build inputs; CI does not supply defaults to them.
+
+Build one browser explicitly:
 
 ```bash
-npm ci
+bash "$CORE_REPO/scripts/pod.sh" npm run build:firefox
+bash "$CORE_REPO/scripts/pod.sh" npm run build:chrome
 ```
 
-Use `nvm use` to select the Node 22 runtime used in CI. Unit tests run in Node because the current suite exercises OAuth, HTTP helpers, proxy routing, and the privacy bridge without a DOM. The Firefox popup test above covers the rendered interface. Dependabot checks npm updates weekly and groups compatible minor and patch releases.
+ZIP artifacts are generated by the production Webpack configuration. Load only the matching browser output when testing; Firefox and Chromium manifests have different proxy/auth capabilities.
 
-The dependency refresh keeps Babel 7, Pinia 3, dotenv 17, Vitest 4, and TypeScript 6 on their existing major lines. In particular, `typescript-eslint` 8.74 requires TypeScript below 6.1. The lockfile was resolved with `npm update --before=2026-12-02T00:00:00Z` because Babel 7.29.17 referenced unpublished packages at update time; use `npm ci` to reproduce the verified tree.
+## Store release preparation
 
-## ⚙️ Environment Configuration (.env)
-Copy the example file .env.example and rename it to `.env`:
-```bash
-cp .env.example .env
-```
+`npm run release:build` creates deterministic Firefox/Midori and Chromium ZIPs,
+the AMO reviewer source archive, store metadata, SPDX documents, provenance and
+checksums. Firefox is validated with the exact latest compatible `web-ext`
+version in the lockfile. Its current upstream image parser is preloaded with
+ICNS, JXL and HEIF disabled because MidoriVPN store assets are PNG and those
+unused parsers were historically affected by denial-of-service advisories. The
+locked version is patched; the restriction remains defense in depth. A directed test
+must pass before linting. Errors and unreviewed warnings fail the build; the
+narrow reviewed allowlist is documented in
+`scripts/lint-firefox-package.sh`.
 
-Inside the `.env` file, configure the necessary variables. For example:
-```bash
-BROWSER=firefox
-APP_ENV=development
-```
+Store submission is deliberately separate from building. See
+`docs/STORE_RELEASE.md` for the protected AMO and Chrome Web Store gates. Those
+commands require operator-provided credentials and explicit confirmation; a
+normal build never uploads or publishes anything.
 
-## 🚧 Run in development mode
-This command builds the extension and keeps a watcher active to automatically reload files when changes are made:
+## Runtime flow
 
-```js
-npm run dev //The generated files will be in the dist/ folder.
-```
+1. The background worker restores the encrypted OAuth session.
+2. `/api/v1/control/servers` supplies manual choices. Automatic mode uses
+   `/api/v1/control/servers/candidates?protocol=proxy` and measures only its
+   validated HTTPS health endpoints.
+3. The user keeps automatic selection or pins a manual server, then enables
+   browser proxy mode.
+4. The extension reuses one private installation UUID and sends it with the
+   selected server to `/api/v1/control/proxy-credentials`.
+5. Control returns one opaque regional credential bound to that user,
+   installation, server, cluster and the `vpn-proxy` audience. The extension
+   never parses or decodes its format.
+6. Browser proxy APIs receive the normalized TLS host/port and authenticate CONNECT requests.
+7. A `407` triggers a throttled scoped-token refresh. Three consecutive proxy
+   failures trigger automatic recovery; with no reachable edge, browser
+   traffic remains blocked while a durable alarm applies bounded backoff.
+8. Definitive authentication or permission revocation disables the session;
+   explicit disconnect cancels recovery and restores direct mode.
 
-## 📦 Build for production
-This command optimizes and generates the files ready for publishing or packaging:
+## License
 
-```bash
-npm run build
-```
----
+AGPL-3.0-or-later; see `LICENSE`.
 
-## 🙌 Ready to use!
-
-With these steps, you have your environment set up to develop, test, and build your own multiplatform VPN extension.
-
----
-
-**Built with ❤️ using Vue, Pinia, and Webpack**
-
----
+Security reports and contributions are governed by [SECURITY.md](SECURITY.md)
+and [CONTRIBUTING.md](CONTRIBUTING.md).

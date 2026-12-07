@@ -1,3 +1,6 @@
+process.env.APP_ENV = 'production';
+
+const BundleAnalyzerPlugin = require('webpack-bundle-analyzer').BundleAnalyzerPlugin;
 const CssMinimizerPlugin = require("css-minimizer-webpack-plugin");
 const TerserPlugin = require('terser-webpack-plugin');
 const ZipPlugin = require('zip-webpack-plugin');
@@ -8,8 +11,6 @@ const fs = require('fs');
 
 config.mode = 'production';
 config.devtool = false;
-const testOutput = process.env.PROXY_TEST_OUTPUT_DIR;
-if (testOutput) config.output.path = path.resolve(testOutput, 'extension');
 
 var packageInfo = JSON.parse(fs.readFileSync('package.json', 'utf-8'))
 
@@ -45,8 +46,9 @@ const zipFilename = targetBrowser
 config.plugins = (config.plugins || []).concat(
     new ZipPlugin({
         filename: zipFilename,
-        path: testOutput ? path.resolve(testOutput, 'zip') : path.join(__dirname, '../', 'zip'),
+        path: path.join(__dirname, '../', 'zip'),
     }),
+    new BundleAnalyzerPlugin({ analyzerMode: 'disabled' }),
 );
 
 config.resolve = {
@@ -70,6 +72,26 @@ webpack(config, (err, stats) => {
 
     if (stats.hasWarnings()) {
         info.warnings.forEach(w => console.warn('⚠️ ', w.message));
+    }
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(config.output.path, 'manifest.json'), 'utf-8'));
+    const background = manifest.background || {};
+    if (targetBrowser === 'firefox' && background.service_worker) {
+        throw new Error('Firefox package must not contain background.service_worker');
+    }
+    if (targetBrowser === 'chrome' && (background.scripts || manifest.browser_specific_settings)) {
+        throw new Error('Chrome package contains Firefox-only manifest fields');
+    }
+    const extensionCsp = manifest.content_security_policy?.extension_pages || '';
+    if (/localhost|127\.0\.0\.1|\bws:|\bhttp:/.test(extensionCsp)) {
+        throw new Error('Production extension CSP contains development origins');
+    }
+    const emittedJavaScript = fs.readdirSync(config.output.path)
+        .filter((name) => name.endsWith('.js'))
+        .map((name) => fs.readFileSync(path.join(config.output.path, name), 'utf8'))
+        .join('\n');
+    if (/\bprocess(?:\.|\[)/.test(emittedJavaScript)) {
+        throw new Error('Production extension bundle contains a Node.js process reference');
     }
 
     console.log('✅ Build & ZIP completado correctamente.');

@@ -1,95 +1,256 @@
 <template>
-    <div class="home-container column">
-        <Brand />
-        <main class="home-main column">
-            <div class="hero column items-center">
-                <img class="brand-mark" src="/icons/icon128.png" width="72" height="72" alt="MidoriVPN" />
-                <h1>Your connection,<br /><strong>your way.</strong></h1>
-                <p class="description">A little more privacy for your everyday browsing. One click to connect.</p>
+    <div class="home-container column justify-between">
+        <div class="glow-backdrop"></div>
+        <div class="hero column items-center">
+            <div class="brand-badge row items-center ga-xs">
+                <img src="/icons/logo.png" class="brand-logo" alt="Midori" />
             </div>
-            <div class="home-actions column">
-                <p v-if="loginError" class="login-error" role="alert">{{ loginError }}</p>
-                <button class="primary-btn row items-center justify-center ga-sm" :disabled="loading" :aria-busy="loading" @click="login">
-                    <span>{{ loading ? 'Opening sign in…' : 'Continue with Astian' }}</span>
-                    <svg v-if="loading" class="spinner" width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".3" stroke-width="2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
-                    <svg v-else class="button-arrow" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h16m-6-6 6 6-6 6" /></svg>
-                </button>
-                <p class="signin-note">Sign in with your Astian account to get started.</p>
+            <div class="shield-wrapper">
+                <img src="/icons/icon128.png" class="shield-logo" width="88" height="88" alt="Midori VPN" />
             </div>
-        </main>
-        <footer class="home-footer row items-center justify-center ga-sm">
-            <span>Made by Astian</span><span aria-hidden="true">·</span>
-            <a href="https://vpn.astian.org/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
-        </footer>
+            <h2 class="title">Secure &amp; Private Browsing</h2>
+            <p class="description">Sign in to use the browser proxy. Other apps require the desktop client.</p>
+
+            <p v-if="authError" class="auth-error" role="alert">{{ authError }}</p>
+
+            <div class="features-row row ga-xs">
+                <div class="feature-chip row items-center ga-xs">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    </svg>
+                    <span>Browser proxy</span>
+                </div>
+                <div class="feature-chip row items-center ga-xs">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+                    </svg>
+                    <span>Server selection</span>
+                </div>
+                <div class="feature-chip row items-center ga-xs">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                    </svg>
+                    <span>Encrypted</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="footer column items-center ga-sm">
+            <button class="primary-btn row items-center justify-center ga-sm" :disabled="loading" @click="login">
+                <svg v-if="loading" class="spinner" width="16" height="16" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="10" stroke="rgba(255,255,255,0.3)" stroke-width="3" />
+                    <path d="M12 2a10 10 0 0 1 10 10" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" />
+                </svg>
+                <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                    <polyline points="10 17 15 12 10 7" />
+                    <line x1="15" y1="12" x2="3" y2="12" />
+                </svg>
+                <span v-if="!loading">Sign in to Midori VPN</span>
+                <span v-else>Connecting to Authentik…</span>
+            </button>
+            <div class="powered-by row items-center ga-xs">
+                <span>Protected by</span>
+                <strong>Astian, Inc.</strong>
+            </div>
+        </div>
     </div>
 </template>
 
 <script>
 import Auth from '../utils/authentification.ts';
-import log from '../utils/logger.js';
-import Brand from '../components/Brand.vue';
+import log from '../utils/logger';
+import { authErrorMessage } from '../i18n/popup';
 
 export default {
-    components: { Brand },
+    inject: ['app_name'],
+
     data() {
-        return { loading: false, loginError: '' };
+        return { loading: false, authError: '' };
     },
+
+    async created() {
+        if (typeof chrome === 'undefined' || !chrome.storage?.local?.get) return;
+        const { auth_error: error } = await chrome.storage.local.get(['auth_error']);
+        this.authError = authErrorMessage(error);
+    },
+
     methods: {
         async login() {
             if (this.loading) return;
-            this.loginError = '';
             this.loading = true;
+            this.authError = '';
             try {
-                await new Auth().signIn();
+                const auth = new Auth();
+                await auth.signIn();
             } catch (error) {
                 log.error('home', 'signIn failed:', error);
-                this.loginError = 'Could not open sign in. Please try again.';
-            } finally {
                 this.loading = false;
             }
         },
-    },
-};
+    }
+}
 </script>
 
 <style scoped>
-.home-container { height: 100%; background: var(--paper); }
-.home-main {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 22px 24px 16px;
-    background: linear-gradient(180deg, var(--mint), #f7fcf9 76%, var(--paper));
-    justify-content: space-between;
-    gap: 16px;
+.home-container {
+    width: 330px;
+    height: 460px;
+    background: #FFFFFF;
+    padding: 1.25rem 1rem 1rem;
+    position: relative;
+    overflow: hidden;
 }
+
+.glow-backdrop {
+    position: absolute;
+    top: -40px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 240px;
+    height: 180px;
+    background: radial-gradient(circle, rgba(14, 165, 233, 0.12) 0%, rgba(14, 165, 233, 0) 70%);
+    pointer-events: none;
+}
+
 .hero {
-    flex: 1;
-    justify-content: center;
-    padding-bottom: 24px;
-    animation: rise-in 500ms var(--ease-out) both;
+    gap: .75rem;
+    padding-top: .25rem;
+    z-index: 1;
 }
-.brand-mark {
-    display: block;
-    width: 72px;
-    height: 72px;
-    margin-bottom: 22px;
+
+.brand-badge {
+    padding: .2rem .5rem;
+}
+
+.brand-logo {
+    height: 22px;
+    width: auto;
     object-fit: contain;
 }
-h1 { font-size: 34px; font-weight: 300; line-height: 1.1; letter-spacing: -.035em; text-align: center; }
-h1 strong { font-weight: 600; }
-.description { max-width: 270px; margin-top: 12px; color: var(--muted); font-size: 13px; line-height: 1.55; text-align: center; }
-.home-actions { gap: 9px; animation: rise-in 500ms 80ms var(--ease-out) both; }
-.primary-btn { width: 100%; }
-.primary-btn:hover .button-arrow { transform: translateX(3px); }
-.button-arrow { transition: transform var(--duration-medium) var(--ease-out); }
-.signin-note { font-size: 11px; text-align: center; color: var(--muted); }
-.login-error { color: var(--danger); font-size: 12px; text-align: center; }
-.home-footer { min-height: 38px; padding: 8px 20px; font-size: 11px; color: var(--muted); }
-a { color: var(--link); text-underline-offset: 3px; }
-a:hover { color: var(--accent); }
-@media screen and (pointer: coarse) {
-    .home-main { justify-content: center; gap: 32px; padding-block: 24px; }
-    .home-actions { width: 100%; max-width: 360px; align-self: center; }
+
+.shield-wrapper {
+    margin-top: .25rem;
+    filter: drop-shadow(0 10px 18px rgba(14, 165, 233, 0.22));
+    transition: transform .3s ease;
+}
+
+.shield-wrapper:hover {
+    transform: scale(1.04);
+}
+
+.title {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: #0F172A;
+    margin: 0;
+    text-align: center;
+    letter-spacing: -0.01em;
+}
+
+.description {
+    text-align: center;
+    font-size: .82rem;
+    color: #64748B;
+    margin: 0;
+    max-width: 26ch;
+    line-height: 1.4;
+}
+
+.auth-error {
+    width: 100%;
+    margin: 0;
+    padding: .55rem .65rem;
+    border: 1px solid #FECACA;
+    border-radius: .55rem;
+    background: #FEF2F2;
+    color: #B91C1C;
+    font-size: .72rem;
+    line-height: 1.35;
+    text-align: center;
+}
+
+.features-row {
+    margin-top: .35rem;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+
+.feature-chip {
+    background: #F1F5F9;
+    color: #475569;
+    border: 1px solid #E2E8F0;
+    border-radius: 999px;
+    padding: .25rem .55rem;
+    font-size: .68rem;
+    font-weight: 600;
+}
+
+.feature-chip svg {
+    color: #0EA5E9;
+}
+
+.footer {
+    z-index: 1;
+    width: 100%;
+}
+
+.primary-btn {
+    width: 100%;
+    height: 44px;
+    background: linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%);
+    color: white;
+    border: none;
+    border-radius: .6rem;
+    font-size: .9rem;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(14, 165, 233, 0.35);
+    transition: all .2s ease;
+}
+
+.primary-btn:hover:not(:disabled) {
+    background: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);
+    box-shadow: 0 6px 16px rgba(14, 165, 233, 0.45);
+    transform: translateY(-1px);
+}
+
+.primary-btn:active:not(:disabled) {
+    transform: translateY(0);
+    box-shadow: 0 2px 8px rgba(14, 165, 233, 0.3);
+}
+
+.primary-btn:disabled {
+    opacity: .75;
+    cursor: progress;
+}
+
+.spinner {
+    animation: spin .75s linear infinite;
+    flex-shrink: 0;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+.powered-by {
+    color: #94A3B8;
+    font-size: .68rem;
+}
+
+.powered-by strong {
+    color: #64748B;
+    font-weight: 600;
+}
+
+@media screen and (min-width: 360px) and (pointer: coarse) {
+    .home-container {
+        width: 100%;
+        min-width: 0;
+        height: 100vh;
+        height: 100dvh;
+    }
 }
 </style>

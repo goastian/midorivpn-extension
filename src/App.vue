@@ -1,16 +1,7 @@
 <template>
     <div class="containerApp">
-        <Transition name="screen" mode="out-in">
-            <div v-if="initialising" key="loading" class="startup column">
-                <Brand />
-                <div class="startup-content column items-center justify-center" role="status">
-                    <span class="startup-mark" aria-hidden="true"></span>
-                    <p>Getting your connection ready…</p>
-                </div>
-            </div>
-            <Home v-else-if="!isLoggedIn" key="home" />
-            <Main v-else key="main" />
-        </Transition>
+        <Home v-if="!isLoggedIn" />
+        <Main v-else />
         <Notification
             @close="removeNotification"
         />
@@ -22,23 +13,26 @@ import useNotificationStore from "./stores/useNotificationStore.js";
 import useVpnStore from './stores/useVpnStore';
 import Token from './utils/token.ts';
 import Home from './pages/Home.vue';
-import Brand from './components/Brand.vue';
 import Main from './pages/Main.vue';
 import Notification from './components/Notification.vue';
-import log from './utils/logger.js';
+import log from './utils/logger';
 export default {
 
   components: {
     Home,
-    Brand,
     Main,
     Notification,
   },
 
+  provide() {
+    return {
+      app_name: process.env.APP_NAME,
+    }
+  },
   data() {
     return {
       isLoggedIn: false,
-      initialising: true,
+      initError: false,
       vpn: useVpnStore(),
       notifications: useNotificationStore(),
     }
@@ -51,10 +45,13 @@ export default {
   mounted() {
     if (typeof chrome !== 'undefined' && chrome.storage?.onChanged) {
       this._storageListener = (changes, area) => {
-        if (area === 'local' && (changes.access_token || changes.access_token_enc || changes.logged_in_at)) {
-          this.checkAuth();
+        if (area !== 'local') return;
+        if (changes.midori_proxy_failover_v1?.newValue) {
+          this.vpn.applyFailoverStatus(changes.midori_proxy_failover_v1.newValue);
         }
-        if (area === 'local' && changes.server) this.vpn.active = changes.server.newValue?.active || null;
+        if (changes.access_token_enc || changes.refresh_token_enc || changes.token_expires_at || changes.store || changes.logged_in_at) {
+          void this.checkAuth();
+        }
       };
       chrome.storage.onChanged.addListener(this._storageListener);
     }
@@ -74,15 +71,13 @@ export default {
 
         if (accessToken) {
           this.isLoggedIn = true;
-          void this.vpn.loadServers();
+          await this.vpn.loadServers();
         } else {
           this.isLoggedIn = false;
         }
       } catch (err) {
         log.error('app', 'auth check error:', err);
         this.isLoggedIn = false;
-      } finally {
-        this.initialising = false;
       }
     },
 
@@ -95,9 +90,19 @@ export default {
 </script>
 
 <style scoped>
-.containerApp { position: relative; width: 100%; height: 100%; overflow: hidden; isolation: isolate; }
-.startup { height: 100%; }
-.startup-content { flex: 1; gap: 20px; color: var(--muted); background: var(--mint-soft); font-size: 13px; }
-.startup-mark { width: 72px; height: 72px; border-radius: 22px; background: var(--mint); animation: startup-breathe 1.5s ease-in-out infinite; }
-@keyframes startup-breathe { 50% { opacity: .4; transform: scale(.95); } }
+.containerApp {
+  position: relative;
+  width: 330px;
+  height: 460px;
+  overflow: hidden;
+}
+
+@media screen and (min-width: 360px) and (pointer: coarse) {
+  .containerApp {
+    width: 100%;
+    min-width: 0;
+    height: 100vh;
+    height: 100dvh;
+  }
+}
 </style>

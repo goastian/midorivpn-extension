@@ -8,6 +8,9 @@ export default [
     {
         ignores: [
             'dist/**',
+            'dist-chrome/**',
+            'dist-firefox/**',
+            'release-artifacts/**',
             'zip/**',
             'compressed-assets/**',
             'node_modules/**',
@@ -61,18 +64,34 @@ export default [
         },
     },
     {
-        files: ['scripts/**/*.mjs'],
-        languageOptions: { globals: { ...globals.node, WebSocket: 'readonly' } },
-        rules: { 'no-console': 'off' },
-    },
-    {
-        files: ['webpack.config.js', 'config/**/*.js', 'compress-pngs.js', 'vitest.config.mjs'],
+        files: ['webpack.config.js', 'config/**/*.js', 'compress-pngs.js'],
         languageOptions: {
             globals: { ...globals.node },
         },
         rules: {
             'no-console': 'off',
             '@typescript-eslint/no-require-imports': 'off',
+        },
+    },
+    {
+        files: ['scripts/**/*.cjs'],
+        languageOptions: {
+            sourceType: 'commonjs',
+            globals: { ...globals.node },
+        },
+        rules: {
+            'no-console': 'off',
+            '@typescript-eslint/no-require-imports': 'off',
+        },
+    },
+    {
+        files: ['scripts/**/*.mjs'],
+        languageOptions: {
+            sourceType: 'module',
+            globals: { ...globals.node },
+        },
+        rules: {
+            'no-console': 'off',
         },
     },
 ];

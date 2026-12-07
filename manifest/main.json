@@ -7,11 +7,14 @@
   "action": {
     "default_popup": "popup.html"
   },
+  "background": {
+    "scripts": ["background.js"],
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "permissions": [
     "alarms",
     "storage",
-    "privacy",
-    "declarativeNetRequest",
     "proxy",
     "tabs",
     "webRequest",
@@ -20,6 +23,12 @@
   "host_permissions": [
     "<all_urls>"
   ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "midorivpn@astian.org",
+      "strict_min_version": "114.0"
+    }
+  },
   "content_security_policy": {
     "extension_pages": "script-src 'self'; object-src 'self'"
   }

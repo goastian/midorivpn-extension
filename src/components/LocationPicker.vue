@@ -1,19 +1,19 @@
 <template>
     <div class="picker-content">
-        <div role="search" class="field">
+        <div role="search" class="picker-search">
             <label class="visually-hidden" for="location-search">{{ t.search }}</label>
             <input id="location-search" ref="search" v-model="query" type="search" :placeholder="t.search" autocomplete="off">
         </div>
         <div class="picker-toolbar">
-            <button class="text-action" type="button" @click="showServers = !showServers">
-                {{ showServers ? t.countryList : t.serverList }}
+            <button class="text-action" type="button" @click="showCountries = !showCountries">
+                {{ showCountries ? t.serverList : t.countryList }}
             </button>
             <button class="text-action" type="button" :disabled="vpn.serversLoading" @click="vpn.loadServers(true)">
                 {{ t.refresh }}
             </button>
         </div>
-        <p role="status" class="muted">{{ catalogMessage }}</p>
-        <ul class="location-list" :aria-label="t.location">
+        <p role="status" class="catalog-status muted">{{ catalogMessage }}</p>
+        <ul ref="results" class="location-list" :aria-label="showCountries ? t.countryList : t.serverList">
             <li v-for="location in visibleLocations" :key="location.key">
                 <button
                     type="button"
@@ -22,13 +22,16 @@
                     :aria-disabled="busy"
                     @click="$emit('pick', location)"
                 >
-                    {{ location.name }}
-                    <small v-if="location.hint">{{ location.hint }}</small>
+                    <span v-if="location.flag" class="country-flag" aria-hidden="true">{{ location.flag }}</span>
+                    <span class="location-text">
+                        <strong>{{ location.name }}</strong>
+                        <small v-if="location.hint">{{ location.hint }}</small>
+                    </span>
                 </button>
                 <button
                     v-if="location.key"
                     type="button"
-                    class="location-favorite secondary"
+                    class="location-favorite"
                     :aria-label="favoriteLabel(location)"
                     :aria-pressed="favorites.has(location.key)"
                     :aria-disabled="savingFavorite"
@@ -46,8 +49,10 @@
 import useVpnStore from '../stores/useVpnStore';
 import { regionName, popupMessages } from '../i18n/popup';
 import { countryCode } from '../utils/location-preferences';
+import { countryFlag, serverDisplay } from '../utils/server-display';
 import { sendBackgroundMessage } from '../utils/background-message';
 
+const compareLocations = new Intl.Collator(undefined, { numeric: true }).compare;
 const searchable = (value) => value.normalize('NFD').replace(/\p{Mark}/gu, '').toLowerCase();
 
 export default {
@@ -59,7 +64,7 @@ export default {
 
     data() {
         return {
-            vpn: useVpnStore(), t: popupMessages, query: '', showServers: this.selectedKey.startsWith('server:'),
+            vpn: useVpnStore(), t: popupMessages, query: '', showCountries: false,
             savingFavorite: false, error: '',
         };
     },
@@ -73,48 +78,59 @@ export default {
             const countries = new Map();
             const servers = this.vpn.servers.map((server) => {
                 const code = countryCode(server.country_code);
-                let country = countries.get(code)?.name;
-                if (code && !country) {
-                    country = regionName(code);
-                    countries.set(code, { key: `country:${code}`, name: country, country: code });
+                if (code && !countries.has(code)) {
+                    countries.set(code, { key: `country:${code}`, name: regionName(code), country: code, flag: countryFlag(code) });
                 }
-                return { key: `server:${server.id}`, name: server.name || server.id, hint: country || server.location, serverId: server.id };
+                const region = countries.get(code);
+                const display = serverDisplay(server, region?.name || '');
+                return { ...display, key: `server:${server.id}`, serverId: server.id, country: code, flag: region?.flag };
             });
-            return [...countries.values(), ...servers].map((location) => ({
-                ...location,
-                search: searchable([location.name, location.hint, location.country].filter(Boolean).join(' ')),
-            }));
+            return { countries: [...countries.values()], servers };
         },
 
         visibleLocations() {
-            const search = searchable(this.query.trim());
+            const query = searchable(this.query.trim());
+            const terms = query ? query.split(/\s+/) : [];
+            const source = this.showCountries ? this.catalogLocations.countries : this.catalogLocations.servers;
             const recents = this.vpn.privateWindow ? [] : this.vpn.preferences.recents;
-            const matches = (location) => (this.showServers ? !!location.serverId : (!location.serverId || !!search)) &&
-                (!search || location.search.includes(search));
-            const rank = (location) => this.favorites.has(location.key) ? 0 : recents.includes(location.key) ? 1 : 2;
-            const sort = (left, right) => rank(left) - rank(right) ||
-                Number(!left.country) - Number(!right.country) || left.name.localeCompare(right.name);
-            const sorted = this.catalogLocations.filter(matches).sort(sort);
-            if (!this.showServers && !search) sorted.unshift({ key: '', name: this.t.anyCountry });
-            return sorted.map((location) => recents.includes(location.key) && !this.favorites.has(location.key)
+            const rank = (key) => this.favorites.has(key) ? 0 : recents.includes(key) ? 1 : 2;
+            const locations = source.filter(({ name, hint, country }) => {
+                if (!terms.length) return true;
+                const label = searchable([name, hint, country].filter(Boolean).join(' '));
+                return terms.every((term) => label.includes(term));
+            }).sort((left, right) =>
+                rank(left.key) - rank(right.key) || compareLocations(left.name, right.name) ||
+                compareLocations(left.hint || '', right.hint || ''));
+            if (!query) locations.unshift({ key: '', name: this.t.anyCountry });
+            return locations.map((location) => recents.includes(location.key) && !this.favorites.has(location.key)
                 ? { ...location, hint: [location.hint, this.t.recent].filter(Boolean).join(' · ') } : location);
         },
 
         catalogMessage() {
             if (this.vpn.serversLoading) return this.t.loading;
             if (this.vpn.serversMeta?.source === 'error') return this.t.catalogError;
-            if (!this.visibleLocations.some(({ key }) => key)) return this.t.noLocations;
-            return '';
+            return this.visibleLocations.some(({ key }) => key) ? '' : this.t.noLocations;
         },
     },
 
-    mounted() {
-        this.$refs.search.focus();
+    watch: {
+        query: 'resetScroll',
+        showCountries: 'resetScroll',
+    },
+
+    async mounted() {
+        await this.$nextTick();
+        this.$refs.search?.focus();
     },
 
     methods: {
+        resetScroll() {
+            this.$refs.results.scrollTop = 0;
+        },
+
         favoriteLabel(location) {
-            return `${this.favorites.has(location.key) ? this.t.unfavorite : this.t.favorite} · ${location.name}`;
+            const action = this.favorites.has(location.key) ? this.t.unfavorite : this.t.favorite;
+            return [action, location.name, location.hint].filter(Boolean).join(' · ');
         },
 
         async toggleFavorite(locationKey) {
@@ -129,32 +145,100 @@ export default {
                 this.savingFavorite = false;
             }
         },
-
     },
 };
 </script>
 
 <style scoped>
-.picker-toolbar { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .3rem; }
-small { color: #475569; }
-.picker-content { font-size: .78rem; }
-.picker-toolbar { margin: .2rem .15rem; }
-.location-list { list-style: none; padding: .15rem; }
-.location-list li { display: flex; align-items: stretch; gap: .3rem; padding: .1rem 0; }
+.picker-content {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    gap: .65rem;
+    font-size: .86rem;
+}
+
+.picker-search input {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: .55rem .7rem;
+    color: inherit;
+    border: 1px solid #94a3b8;
+    border-radius: .55rem;
+    background: #fff;
+}
+
+.picker-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .25rem .6rem;
+}
+
+.picker-toolbar button { min-height: 32px; }
+.catalog-status:empty, .picker-content .error:empty { display: none; }
+
+.location-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #94a3b8 transparent;
+    list-style: none;
+    border-top: 1px solid #e2e8f0;
+}
+
+.location-list li {
+    display: flex;
+    align-items: center;
+    gap: .4rem;
+    padding: .25rem .15rem;
+    border-bottom: 1px solid #e2e8f0;
+}
+
 .location-choice {
+    display: flex;
+    align-items: center;
+    gap: .55rem;
     flex: 1;
     min-width: 0;
-    background: transparent;
+    min-height: 50px;
+    padding: .55rem .6rem;
     border: 0;
-    border-radius: .4rem;
-    padding: .35rem .5rem;
+    border-radius: .45rem;
+    background: transparent;
+    color: #0f172a;
     text-align: start;
-    font-size: .83rem;
+    font-size: .92rem;
     overflow-wrap: anywhere;
 }
-.location-choice:hover { background: #f8fafc; }
-.location-choice[aria-current="true"] { background: #f0f9ff; color: #075985; font-weight: 700; }
-.location-choice small { display: block; }
-.location-favorite { width: 2rem; padding: 0; font-size: 1.1rem; background: transparent; border-color: transparent; }
-.location-favorite:hover { background: #f0f9ff; }
+
+.location-text { min-width: 0; }
+.location-choice strong { font-weight: 650; }
+.location-choice small { display: block; margin-top: .25rem; color: #475569; font-size: .79rem; }
+.location-choice:hover, .location-favorite:hover { background: #f1f5f9; }
+.location-choice[aria-current="true"] { background: #eaf6fe; color: #075985; }
+.location-choice:focus-visible, .location-favorite:focus-visible { outline-offset: -2px; }
+
+.location-favorite {
+    flex: 0 0 44px;
+    min-height: 44px;
+    color: #075985;
+    border: 0;
+    border-radius: .45rem;
+    background: transparent;
+    font-size: 1.22rem;
+}
+
+@media (max-width: 240px), (max-height: 350px) {
+    .location-list { overflow-y: visible; }
+}
+@media (max-width: 240px) {
+    .location-choice { gap: .35rem; padding-inline: .4rem; }
+    .location-choice .country-flag { width: 24px; height: 24px; font-size: .95rem; }
+}
 </style>

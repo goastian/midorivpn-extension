@@ -7,6 +7,8 @@
 }
 
 :root {
+  --popup-width: 360px;
+  --popup-height: 500px;
   --primary: #0EA5E9;
   --primary-hover: #0284C7;
   --success: #10B981;
@@ -23,9 +25,9 @@
 html,
 body,
 #App {
-  width: 330px;
+  width: var(--popup-width);
   max-width: 100%;
-  min-height: 460px;
+  min-height: var(--popup-height);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   user-select: none;
 }
@@ -115,7 +117,7 @@ html[data-surface="panel"] #App {
 }
 
 html[data-surface="panel"] .containerApp {
-  width: 100%;
+  --location-height: 100dvh;
 }
 
 :focus-visible {
@@ -194,3 +196,15 @@ button:disabled, button[aria-disabled="true"] { opacity: .7; }
 }
 
 .text-action:hover { background: #f0f9ff; }
+
+.country-flag {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #f1f5f9;
+  font-size: 1.15rem;
+  line-height: 1;
+}

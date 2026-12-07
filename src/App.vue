@@ -114,8 +114,7 @@ export default {
 <style scoped>
 .containerApp {
   position: relative;
-  width: 330px;
-  max-width: 100%;
+  width: 100%;
   min-height: 100%;
 }
 

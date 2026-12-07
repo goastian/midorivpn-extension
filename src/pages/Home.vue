@@ -96,7 +96,7 @@ export default {
 <style scoped>
 .home-container {
     width: 100%;
-    min-height: 460px;
+    min-height: var(--popup-height);
     gap: .75rem;
     background: #FFFFFF;
     padding: 1.25rem 1rem 1rem;

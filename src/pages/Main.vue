@@ -1,5 +1,5 @@
 <template>
-    <main class="main-container column">
+    <main class="main-container column" :class="{ 'is-picking': pickingLocation }">
         <div class="header row items-center justify-between">
             <div class="brand-row row items-center ga-xs">
                 <img src="/icons/logo.png" class="header-logo" alt="Midori VPN" />
@@ -14,7 +14,7 @@
         <div class="content-card column justify-between">
             <div class="server-picker column ga-xs">
                 <h2 class="section-subtitle">{{ t.location }}</h2>
-                <VSelect />
+                <VSelect @picker-change="pickingLocation = $event" />
             </div>
 
             <SiteRules v-if="site" :site="site" />
@@ -47,7 +47,7 @@
 </template>
 
 <script>
-import SiteRules from '../components/SiteRules.vue';
+import { defineAsyncComponent } from 'vue';
 import VSelect from '../components/Select.vue';
 import VSwitch from '../components/Switch.vue';
 import Options from '../components/Options.vue';
@@ -58,11 +58,14 @@ import { normalizeDomain } from '../utils/domain-policy';
 import { popupMessages } from '../i18n/popup';
 
 export default {
-    components: { SiteRules, VSelect, VSwitch, Options },
+    components: {
+        SiteRules: defineAsyncComponent(() => import('../components/SiteRules.vue')),
+        VSelect, VSwitch, Options,
+    },
 
     data() {
         return {
-            vpn: useVpnStore(), t: popupMessages, isMobile: false, site: '',
+            vpn: useVpnStore(), t: popupMessages, isMobile: false, pickingLocation: false, site: '',
         };
     },
 
@@ -123,14 +126,14 @@ export default {
 <style scoped>
 .main-container {
   width: 100%;
-  min-height: 460px;
+  min-height: var(--popup-height);
   background-color: #F8FAFC;
   background-image: radial-gradient(circle, #E2E8F0 1px, transparent 1px);
   background-size: 16px 16px;
-  padding: .5rem;
+  padding: .7rem;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   position: relative;
-  gap: .5rem;
+  gap: .65rem;
 }
 
 .header {
@@ -157,7 +160,7 @@ export default {
 
 .center-switch-box {
   width: 100%;
-  margin: .5rem 0 -2.8rem;
+  margin: .65rem 0 -2.4rem;
   position: relative;
   z-index: 2;
 }
@@ -177,14 +180,14 @@ export default {
   border-radius: .85rem;
   border: 1px solid #E2E8F0;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.03);
-  padding: 3rem .75rem .65rem;
-  gap: .4rem;
+  padding: 2.8rem .85rem .8rem;
+  gap: .65rem;
   position: relative;
   z-index: 1;
 }
 
 .section-subtitle {
-  font-size: .68rem;
+  font-size: .74rem;
   color: #475569;
   font-weight: 700;
   letter-spacing: .03em;
@@ -195,6 +198,26 @@ export default {
   position: relative;
   z-index: 2;
   margin-top: .15rem;
+}
+
+.main-container.is-picking {
+  height: max(16rem, min(var(--location-height, var(--popup-height)), 100dvh));
+  min-height: 0;
+}
+
+.is-picking > .header,
+.is-picking > .center-switch-box,
+.is-picking .content-card > :not(.server-picker),
+.is-picking .section-subtitle {
+  display: none;
+}
+
+.is-picking .content-card { padding: .85rem; }
+
+.is-picking .server-picker {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
 }
 
 /* Desktop card banner */
@@ -233,7 +256,8 @@ export default {
   background: linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%);
   color: #FFFFFF;
   border: none;
-  padding: .38rem 0;
+  min-height: 34px;
+  padding: .4rem .25rem;
   border-radius: .45rem;
   font-size: .78rem;
   font-weight: 600;
@@ -256,6 +280,10 @@ export default {
     min-height: 100dvh;
   }
 }
+@media (max-width: 240px), (max-height: 350px) {
+  .main-container.is-picking { height: auto; }
+}
+
 @media (max-width: 230px) {
   .desktop-icon-box { display: none; }
   .desktop-card { overflow-wrap: anywhere; }

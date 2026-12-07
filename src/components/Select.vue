@@ -1,37 +1,46 @@
 <template>
-    <div ref="root" class="selector" @keydown.esc.stop="closePicker(true)">
+    <div class="selector" :class="{ 'is-picking': open }">
         <button
+            v-show="!open"
             ref="trigger"
             type="button"
             class="selector-btn"
-            :class="{ 'is-open': open }"
             :aria-expanded="open"
             aria-controls="location-picker"
-            :aria-label="`${t.chooseLocation} · ${effectiveName ? t.effective : t.preference} · ${effectiveName || preferredName}`"
+            :aria-label="`${t.chooseLocation} · ${effective ? t.effective : t.preference} · ${shownName}`"
             @click="togglePicker"
         >
-            <span class="server-flag-box" aria-hidden="true">
-                <span v-if="flag" class="flag-icon">{{ flag }}</span>
+            <span class="country-flag" aria-hidden="true">
+                <template v-if="flag">{{ flag }}</template>
                 <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.7">
                     <circle cx="12" cy="12" r="9" />
                     <path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z" />
                 </svg>
             </span>
             <span class="selector-info">
-                <span class="selector-label">{{ effectiveName || preferredName }}</span>
-                <small v-if="effectiveName && selectionLabel" class="selection-hint">{{ selectionLabel }}</small>
+                <span class="selector-label">{{ shown.name }}</span>
+                <small v-if="shown.hint" class="selection-hint">{{ shown.hint }}</small>
             </span>
-            <svg class="chevron" :class="{ open }" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
         </button>
 
-        <div v-show="open" id="location-picker" class="selector-menu">
+        <section v-show="open" id="location-picker" class="selector-menu" aria-labelledby="location-picker-title" @keydown.esc.stop.prevent="closePicker">
+            <div class="picker-heading">
+                <button type="button" class="text-action" @click="closePicker">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <path d="m15 18-6-6 6-6" />
+                    </svg>
+                    {{ t.back }}
+                </button>
+                <h2 id="location-picker-title">{{ t.location }}</h2>
+            </div>
             <LocationPicker v-if="open" :selected-key="selectedKey" :busy="busy" @pick="pick" />
-        </div>
-        <span class="visually-hidden" role="status">{{ effectiveName && `${t.effective} · ${effectiveName}` }}</span>
+        </section>
+        <span class="visually-hidden" role="status">{{ effective && `${t.effective} · ${shownName}` }}</span>
 
-        <div v-if="vpn.failoverError === 'preferred_country_unavailable'" class="location-warning">
+        <div v-if="!open && vpn.failoverError === 'preferred_country_unavailable'" class="location-warning">
             <p role="status">{{ t.countryUnavailable }} {{ regionName(vpn.preferredCountry) }}.</p>
             <button
                 v-if="vpn.alternativeCountry"
@@ -50,11 +59,13 @@
 <script>
 import { defineAsyncComponent } from 'vue';
 import useVpnStore from '../stores/useVpnStore';
-import { countryCode } from '../utils/location-preferences';
+import { countryFlag, serverDisplay } from '../utils/server-display';
 import { regionName, popupMessages } from '../i18n/popup';
 
 export default {
     components: { LocationPicker: defineAsyncComponent(() => import('./LocationPicker.vue')) },
+
+    emits: ['picker-change'],
 
     data() {
         return {
@@ -68,74 +79,60 @@ export default {
             return this.vpn.preferredCountry ? `country:${this.vpn.preferredCountry}` : '';
         },
 
-        preferredName() {
-            if (this.vpn.selectionMode === 'automatic') {
-                return regionName(this.vpn.preferredCountry) || this.t.anyCountry;
-            }
-            const server = this.vpn.servers.find(({ id }) => id === this.vpn.manualServerId);
-            return server?.name || (this.vpn.active?.id === this.vpn.manualServerId && this.vpn.active.name) ||
-                this.t.unavailable;
+        effective() {
+            return this.vpn.failoverPhase === 'connected' ? this.vpn.active : null;
+        },
+
+        preferredServer() {
+            if (this.vpn.selectionMode !== 'manual') return null;
+            return this.vpn.servers.find(({ id }) => id === this.vpn.manualServerId) ||
+                (this.vpn.active?.id === this.vpn.manualServerId ? this.vpn.active : null);
+        },
+
+        shown() {
+            const server = this.effective || this.preferredServer;
+            if (server) return serverDisplay(server);
+            if (this.vpn.selectionMode === 'manual') return { name: this.t.unavailable };
+            const country = regionName(this.vpn.preferredCountry);
+            return country ? { name: country, hint: this.t.automatic } : { name: this.t.anyCountry };
+        },
+
+        shownName() {
+            return [this.shown.name, this.shown.hint].filter(Boolean).join(' · ');
         },
 
         flag() {
-            const code = this.effectiveName ? this.vpn.active?.country_code : this.vpn.preferredCountry;
-            const country = countryCode(code);
-            if (!country) return '';
-            return String.fromCodePoint(...Array.from(country, (letter) => letter.charCodeAt(0) + 127397));
+            const code = (this.effective || this.preferredServer)?.country_code || this.vpn.preferredCountry;
+            return countryFlag(code);
         },
-
-        selectionLabel() {
-            if (this.vpn.selectionMode === 'manual') return '';
-            return this.vpn.preferredCountry ? this.t.automatic : this.t.anyCountry;
-        },
-
-        effectiveName() {
-            if (this.vpn.failoverPhase !== 'connected' || !this.vpn.active) return '';
-            const { country_code, name } = this.vpn.active;
-            const country = regionName(country_code);
-            return country && country !== name ? [country, name].filter(Boolean).join(' · ') : (name || country || this.t.unavailable);
-        },
-    },
-
-    mounted() {
-        document.addEventListener('pointerdown', this.closeOutside);
-    },
-
-    beforeUnmount() {
-        document.removeEventListener('pointerdown', this.closeOutside);
     },
 
     methods: {
         regionName,
 
         togglePicker() {
-            if (this.open) {
-                this.closePicker(true);
-                return;
-            }
             this.open = true;
+            this.$emit('picker-change', true);
             void this.vpn.loadServers();
         },
 
-        closeOutside(event) {
-            if (!this.$refs.root.contains(event.target)) this.closePicker();
-        },
-
-        closePicker(restoreFocus = false) {
+        async closePicker() {
             if (!this.open) return;
             this.open = false;
-            if (restoreFocus) this.$refs.trigger.focus();
+            this.$emit('picker-change', false);
+            await this.$nextTick();
+            this.$refs.trigger?.focus();
         },
 
         async pick(location) {
             if (this.busy) return;
             if (location.key === this.selectedKey) {
-                this.closePicker(true);
+                void this.closePicker();
                 return;
             }
             this.busy = true;
             this.error = '';
-            this.closePicker(true);
+            void this.closePicker();
             try {
                 await this.vpn.selectLocation(location.serverId
                     ? { selectionMode: 'manual', serverId: location.serverId }
@@ -153,7 +150,6 @@ export default {
 
 <style scoped>
 .selector {
-    position: relative;
     width: 100%;
 }
 
@@ -161,14 +157,14 @@ export default {
     display: flex;
     align-items: center;
     width: 100%;
-    min-height: 52px;
-    padding: .5rem .75rem;
+    min-height: 60px;
+    padding: .65rem .85rem;
     border: 1px solid #E2E8F0;
     border-radius: .7rem;
     background-color: #FFFFFF;
     cursor: pointer;
     gap: .65rem;
-    text-align: left;
+    text-align: start;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
     transition: all .2s ease;
 }
@@ -178,42 +174,19 @@ export default {
     box-shadow: 0 3px 8px rgba(14, 165, 233, 0.12);
 }
 
-.selector-btn.is-open {
-    border-color: #0EA5E9;
-    box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.15);
-}
-
-.server-flag-box {
-    width: 32px;
-    height: 32px;
-    border-radius: 50%;
-    background: #F1F5F9;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-}
-
-.flag-icon {
-    font-size: 1.15rem;
-    line-height: 1;
-}
-
 .selector-info {
     display: flex;
     flex-direction: column;
-    gap: .1rem;
+    gap: .18rem;
     flex: 1;
     min-width: 0;
 }
 
 .selector-label {
-    font-size: .88rem;
+    font-size: .95rem;
     color: #0F172A;
     font-weight: 600;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
 }
 
 .chevron {
@@ -226,42 +199,36 @@ export default {
     color: #0EA5E9;
 }
 
-.chevron.open {
-    transform: rotate(180deg);
-    color: #0EA5E9;
+.selector.is-picking, .selector-menu {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
 }
 
-.selector-menu {
-    position: absolute;
-    top: calc(100% + .4rem);
-    left: 0;
-    right: 0;
-    background: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: .7rem;
-    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.15);
-    padding: .35rem;
-    margin: 0;
-    max-height: 140px;
-    overflow-y: auto;
-    z-index: 150;
+.picker-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem .85rem;
+    padding: .1rem 0 .8rem;
 }
 
+.picker-heading button {
+    display: inline-flex;
+    align-items: center;
+    gap: .2rem;
+    min-height: 34px;
+    font-size: .84rem;
+}
+
+.picker-heading h2 { font-size: 1rem; line-height: 1.25; }
 
 .selection-hint {
     color: #475569;
-    font-size: .7rem;
+    font-size: .78rem;
     overflow-wrap: anywhere;
 }
 
-.location-warning { margin-top: .35rem; font-size: .75rem; color: #854d0e; }
-
-@media (min-height: 540px) {
-    .selector-menu { max-height: 12rem; }
-}
-
-@media (max-width: 230px), (max-height: 375px) {
-    .selector-menu { position: static; margin-top: .25rem; max-height: 16rem; }
-    .selector-label { white-space: normal; overflow-wrap: anywhere; }
-}
+.location-warning { margin-top: .4rem; font-size: .8rem; color: #854d0e; }
 </style>

@@ -69,9 +69,9 @@ export default {
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: .1rem .4rem;
-    padding: .3rem .15rem;
-    font-size: .72rem;
+    gap: .25rem .6rem;
+    padding: .45rem .15rem;
+    font-size: .8rem;
 }
 .site-summary { min-width: 0; flex: 1; color: #475569; }
 .site-domain {

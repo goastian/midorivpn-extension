@@ -14,21 +14,67 @@ describe('proxy routing controls', () => {
     const vpn = useVpnStore(pinia);
     vpn.applyFailoverStatus({
       enabled: true, phase: 'connected', selectionMode: 'automatic', preferredCountry: 'PT',
-      activeServer: { id: 'pt-1', name: 'Lisbon 1', country_code: 'PT' },
+      activeServer: { id: 'pt-1', name: 'PT-01', location: 'Lisbon', country_code: 'PT' },
     });
     vi.spyOn(vpn, 'loadServers').mockResolvedValue(undefined);
     const wrapper = mount(Select, { attachTo: document.body, global: { plugins: [pinia] } });
     try {
       const trigger = wrapper.get('button[aria-controls="location-picker"]');
-      expect(trigger.text()).toContain('Portugal · Lisbon 1');
+      expect(trigger.get('.selector-label').text()).toBe('Lisbon');
+      expect(trigger.get('.selection-hint').text()).toBe('Portugal · PT-01');
       expect(trigger.attributes('aria-label')).toContain('Effective location');
-      expect(wrapper.get('[role="status"]').text()).toContain('Portugal · Lisbon 1');
+      expect(wrapper.get('[role="status"]').text()).toContain('Lisbon · Portugal · PT-01');
       expect(wrapper.find('#location-search').exists()).toBe(false);
       await trigger.trigger('click');
       await vi.waitFor(() => expect(document.activeElement?.id).toBe('location-search'));
       await wrapper.get('#location-search').trigger('keydown', { key: 'Escape' });
       expect(document.activeElement).toBe(trigger.element);
       expect(trigger.attributes('aria-expanded')).toBe('false');
+      await trigger.trigger('click');
+      await vi.waitFor(() => expect(document.activeElement?.id).toBe('location-search'));
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('lists each server by city with its country flag, searches across countries and selects the exact server', async () => {
+    const pinia = createPinia();
+    const vpn = useVpnStore(pinia);
+    vpn.preferredCountry = 'DE';
+    vpn.servers = [
+      { id: 'ams-1', location: 'Amsterdam', name: 'NL-01', country_code: 'nl' },
+      { id: 'fra-1', location: 'Frankfurt', name: 'DE-01', country_code: 'DE' },
+      { id: 'muc-1', location: 'München', name: 'DE-02', country_code: 'DE' },
+      { id: 'muc-2', location: 'München', name: 'DE-03', country_code: 'DE' },
+      { id: 'de-4', name: 'DE-04', country_code: 'DE' },
+    ];
+    vi.spyOn(vpn, 'loadServers').mockResolvedValue(undefined);
+    const select = vi.spyOn(vpn, 'selectLocation').mockResolvedValue(undefined);
+    const wrapper = mount(Select, { attachTo: document.body, global: { plugins: [pinia] } });
+    try {
+      const trigger = wrapper.get('button[aria-controls="location-picker"]');
+      await trigger.trigger('click');
+      await vi.waitFor(() => expect(wrapper.findAll('.location-choice')).toHaveLength(6));
+      const choices = () => wrapper.findAll('.location-choice');
+      const results = () => choices().map((button) => button.get('.location-text').text());
+      const amsterdam = choices().find((button) => button.get('strong').text() === 'Amsterdam');
+      const frankfurt = choices().find((button) => button.get('strong').text() === 'Frankfurt');
+      expect(choices()[0].find('.country-flag').exists()).toBe(false);
+      expect(amsterdam.get('.country-flag').text()).toBe(String.fromCodePoint(0x1F1F3, 0x1F1F1));
+      expect(frankfurt.get('.country-flag').text()).toBe(String.fromCodePoint(0x1F1E9, 0x1F1EA));
+      expect(frankfurt.get('.country-flag').attributes('aria-hidden')).toBe('true');
+      expect(results()).toEqual(expect.arrayContaining([
+        'FrankfurtGermany · DE-01', 'MünchenGermany · DE-02', 'MünchenGermany · DE-03', 'DE-04Germany',
+      ]));
+      const countryMode = wrapper.findAll('.picker-toolbar button')[0];
+      await countryMode.trigger('click');
+      expect(results()).toEqual(['Automatic · Any country', 'Germany', 'Netherlands']);
+      await countryMode.trigger('click');
+      await wrapper.get('#location-search').setValue('munchen germany');
+      expect(results()).toEqual(['MünchenGermany · DE-02', 'MünchenGermany · DE-03']);
+      await wrapper.findAll('.location-choice')[1].trigger('click');
+      expect(select).toHaveBeenCalledWith({ selectionMode: 'manual', serverId: 'muc-2' });
+      expect(document.activeElement).toBe(trigger.element);
     } finally {
       wrapper.unmount();
     }
@@ -36,12 +82,17 @@ describe('proxy routing controls', () => {
 
   it('keeps the connection and location controls on the home view and opens startup settings from the account menu', async () => {
     vi.stubGlobal('chrome', { runtime: { sendMessage: vi.fn((_message, callback) => {
-      callback({ success: true, data: {} });
+      callback({ success: true, data: { servers: [] } });
     }) } });
     const wrapper = mount(Main, { attachTo: document.body, global: { plugins: [createPinia()] } });
     try {
       expect(wrapper.get('button[aria-label="Connect"]').exists()).toBe(true);
-      expect(wrapper.get('button[aria-controls="location-picker"]').exists()).toBe(true);
+      await wrapper.get('button[aria-controls="location-picker"]').trigger('click');
+      expect(wrapper.classes()).toContain('is-picking');
+      const picker = wrapper.get('#location-picker');
+      expect(picker.isVisible()).toBe(true);
+      await picker.get('button').trigger('click');
+      expect(wrapper.classes()).not.toContain('is-picking');
       expect(wrapper.find('#browser-startup').exists()).toBe(false);
       const account = wrapper.get('button[aria-label="Account and settings"]');
       await account.trigger('click');

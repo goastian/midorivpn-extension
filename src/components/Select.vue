@@ -16,11 +16,7 @@
             @keydown.up.prevent="openWithKeyboard"
         >
             <span class="server-flag-box" aria-hidden="true">{{ selected ? getCountryFlag(selected.country_code) : '◎' }}</span>
-            <span class="selector-info">
-                <span class="selector-label" :title="selected?.label">{{ triggerLabel }}</span>
-                <span v-if="selected && selected.ip" class="selector-ip">{{ selected.ip }}</span>
-                <span v-else class="selector-sub">{{ showTriggerLoading ? 'Finding available servers' : 'Choose where you browse from' }}</span>
-            </span>
+            <span class="selector-label" :title="selected?.label">{{ triggerLabel }}</span>
             <svg v-if="showTriggerLoading" class="spinner trigger-spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".2" stroke-width="2" /><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
             <svg v-else class="chevron" :class="{ open }" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
@@ -46,10 +42,7 @@
                     >
                         <span class="row items-center ga-sm item-content">
                             <span class="item-flag" aria-hidden="true">{{ getCountryFlag(opt.country_code) }}</span>
-                            <span class="item-main column">
-                                <span class="item-label" :title="opt.label">{{ opt.label }}</span>
-                                <span v-if="opt.ip" class="item-ip">{{ opt.ip }}</span>
-                            </span>
+                            <span class="item-label" :title="opt.label">{{ opt.label }}</span>
                         </span>
                         <svg v-if="selectedId === opt.id" class="item-check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12 4 4L19 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
                     </button>
@@ -63,7 +56,6 @@
 <script>
 import useVpnStore from '../stores/useVpnStore.js';
 import log from '../utils/logger.js';
-import { parseEndpointHost } from '../utils/proxy-routing';
 import useNotificationStore from '../stores/useNotificationStore.js';
 
 function countryCodeToFlag(countryCode) {
@@ -95,7 +87,6 @@ export default {
                 id: s.id,
                 label: s.name || s.country_code || 'Global Server',
                 country_code: s.country_code || (s.name && s.name.length === 2 ? s.name : ''),
-                ip: parseEndpointHost(s.endpoint || s.host) || '',
                 _ref: s,
             }));
         },
@@ -195,7 +186,6 @@ export default {
             log.diag('selector', 'pick', {
                 id: opt?.id || null,
                 label: opt?.label || null,
-                ip: opt?.ip || null,
             });
             this.closeDropdown();
             try {
@@ -215,10 +205,7 @@ export default {
 .selector-btn { display: flex; align-items: center; width: 100%; min-height: 64px; padding: 10px 13px; border: 1px solid var(--line); border-radius: 13px; background: var(--paper); gap: 11px; text-align: left; }
 .selector-btn:hover, .selector-btn.is-open { border-color: #88b69e; background: #fcfefc; box-shadow: 0 3px 12px rgb(6 43 32 / 5%); }
 .server-flag-box { width: 36px; height: 36px; border-radius: 11px; background: var(--paper-soft); display: grid; place-items: center; flex-shrink: 0; font-size: 22px; }
-.selector-info { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.selector-label { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.selector-ip, .item-ip { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.selector-sub { font-size: 11px; color: var(--muted); }
+.selector-label { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chevron { color: var(--muted); transition: transform var(--duration-medium) var(--ease-out); }
 .chevron.open { transform: rotate(180deg); }
 .trigger-spinner { color: var(--accent); }
@@ -229,9 +216,8 @@ export default {
 .selector-item.active { background: var(--mint-soft); color: var(--link); }
 .selector-item:focus-visible { outline-offset: -3px; }
 .item-content { min-width: 0; flex: 1; gap: 11px; }
-.item-flag { font-size: 21px; width: 29px; text-align: center; }
-.item-main { min-width: 0; flex: 1; }
-.item-label { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-flag { font-size: 21px; width: 29px; flex-shrink: 0; text-align: center; }
+.item-label { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item-check { color: var(--accent); }
 .selector-empty { padding: 16px 12px; color: var(--muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
 .selector-loading { display: flex; flex-direction: column; gap: 7px; padding: 9px; color: var(--muted); font-size: 11px; }

@@ -138,14 +138,18 @@ def check_popup(client, extension_id, state, output, display_id):
             if (!options.length) return null;
             return options.map(option => ({
                 label: option.querySelector('.item-label').textContent,
-                host: option.querySelector('.item-ip').textContent,
+                flag: option.querySelector('.item-flag').textContent,
                 selected: option.getAttribute('aria-selected') === 'true',
             }));
         '''), 'proxy candidates in the location selector')
         assert options == [
-            {'label': 'Madrid · España', 'host': 'madrid.proxy.test', 'selected': True},
-            {'label': 'Warsaw · Poland', 'host': 'warsaw.proxy.test', 'selected': False},
+            {'label': 'Madrid · España', 'flag': '\U0001F1EA\U0001F1F8', 'selected': True},
+            {'label': 'Warsaw · Poland', 'flag': '\U0001F1F5\U0001F1F1', 'selected': False},
         ], options
+        trigger = client.popup_script("return document.querySelector('.selector-btn').innerText;")
+        assert ' '.join(trigger.split()) == '\U0001F1EA\U0001F1F8 Madrid · España', trigger
+        selector_text = client.popup_script("return document.querySelector('.selector').innerText;")
+        assert '.proxy.test' not in selector_text, selector_text
         content['locations'] = options
     print(json.dumps({'state': state, 'nativePopup': panel, 'content': content}), flush=True)
     if shutil.which('import'):

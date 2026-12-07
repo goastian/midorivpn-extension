@@ -165,7 +165,16 @@ async function getTokens(): Promise<StoredTokens> {
     return result;
 }
 
-async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?: number): Promise<void> {
+export const AUTH_SESSION_KEY = 'midori_auth_session_v1';
+
+export async function getAuthSessionKey(): Promise<string | null> {
+    const stored = await storageGet([AUTH_SESSION_KEY, 'access_token_enc', 'refresh_token_enc']);
+    const encrypted = stored.access_token_enc || stored.refresh_token_enc;
+    if (!encrypted) return null;
+    return stored[AUTH_SESSION_KEY] || encrypted.iv || null;
+}
+
+async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?: number, refreshingSession?: string): Promise<void> {
     const data: Record<string, any> = {
         access_token_enc: await encryptToken(accessToken),
     };
@@ -173,13 +182,22 @@ async function saveTokens(accessToken: string, refreshToken?: string, expiresIn?
         data.refresh_token_enc = await encryptToken(refreshToken);
     }
     if (expiresIn) data.token_expires_at = Date.now() + expiresIn * 1000;
+    if (refreshingSession && await getAuthSessionKey() !== refreshingSession) {
+        throw new RefreshTokenError('Login session changed while refreshing');
+    }
+    if (!refreshingSession) {
+        invalidateProxyScopedToken();
+        data.refresh_token_enc ??= null;
+        data.token_expires_at ??= null;
+    }
+    data[AUTH_SESSION_KEY] = refreshingSession || randomUUID();
     await storageSet(data);
     await storageRemove(['access_token', 'refresh_token']);
 }
 
 async function clearTokens(): Promise<void> {
     invalidateProxyScopedToken();
-    await storageRemove(['access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc', 'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey']);
+    await storageRemove([AUTH_SESSION_KEY, 'access_token', 'access_token_enc', 'refresh_token', 'refresh_token_enc', 'token_expires_at', 'encryptedToken', 'tokenExpiry', 'encryptionSalt', 'installEncryptionKey']);
 }
 
 function nextRefreshBackoffMs(retryAfterMs = 0): number {
@@ -224,8 +242,9 @@ async function tryRefreshToken(): Promise<string> {
         );
     }
 
+    const refreshingSession = await getAuthSessionKey();
     const { refresh_token } = await getTokens();
-    if (!refresh_token) throw new RefreshTokenError('No refresh token', true);
+    if (!refresh_token || !refreshingSession) throw new RefreshTokenError('No refresh token', true);
 
     log.info('api', 'refreshing access token…');
 
@@ -241,6 +260,9 @@ async function tryRefreshToken(): Promise<string> {
         throw new RefreshTokenError('Token refresh failed: network error', false, true);
     }
 
+    if (await getAuthSessionKey() !== refreshingSession) {
+        throw new RefreshTokenError('Login session changed while refreshing');
+    }
     if (!res.ok) {
         const shouldClear = [400, 401, 403].includes(res.status);
         const transient = TRANSIENT_REFRESH_STATUSES.has(res.status);
@@ -256,7 +278,7 @@ async function tryRefreshToken(): Promise<string> {
         throw new RefreshTokenError('Invalid refresh response');
     }
 
-    await saveTokens(json.data.access_token, json.data.refresh_token, json.data.expires_in);
+    await saveTokens(json.data.access_token, json.data.refresh_token, json.data.expires_in, refreshingSession);
     resetRefreshBackoff();
     const expires = json.data.expires_in ? `${json.data.expires_in}s` : 'unknown';
     log.info('api', 'refresh OK, expires_in=', expires);
@@ -362,10 +384,12 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
         headers['Authorization'] = `Bearer ${access_token}`;
     }
 
+    options.signal?.throwIfAborted();
     const res = await fetch(`${API_URL}${path}`, { ...options, headers });
 
     if (res.status === 401 && !_isRetry) {
         try {
+            options.signal?.throwIfAborted();
             const newToken = await refreshAccessToken();
 
             return request<T>(path, {
@@ -399,7 +423,7 @@ async function request<T>(path: string, options: RequestInit = {}, _isRetry = fa
 }
 
 export const api = {
-    get: <T>(path: string) => request<T>(path),
+    get: <T>(path: string, options?: RequestInit) => request<T>(path, options),
     post: <T>(path: string, body?: any) =>
         request<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
     put: <T>(path: string, body?: any) =>
@@ -593,6 +617,12 @@ export function invalidateProxyScopedToken(): void {
     cachedProxyServerID = null;
     proxyCredentialGeneration += 1;
     proxyTokenRequests.clear();
+}
+
+export async function getProxyScopedCredential(serverID: string): Promise<{ token: string; expiresAt: number } | null> {
+    const token = await getProxyScopedToken(serverID);
+    if (!token || cachedProxyToken !== token || cachedProxyServerID !== serverID) return null;
+    return { token, expiresAt: proxyTokenExpiresAt };
 }
 
 export async function getProxyScopedToken(serverID?: string): Promise<string | null> {

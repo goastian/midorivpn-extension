@@ -227,7 +227,9 @@ export default {
 }
 
 .spinner {
-    animation: spin .75s linear infinite;
+    @media (prefers-reduced-motion: no-preference) {
+        animation: spin .75s linear infinite;
+    }
     flex-shrink: 0;
 }
 

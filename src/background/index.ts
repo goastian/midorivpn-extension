@@ -1,16 +1,18 @@
 import browser from 'webextension-polyfill';
 import badge, { disableBadge, enableBadge, showFailureBadge } from '../utils/badge';
 import {
-  handleProxy,
+  createFirefoxProxyRouter,
   debugProxyState,
   applyBlockedProxy,
   currentBypassDomains,
   setProbeBypassURLs,
 } from '../utils/proxy';
 import {
+  AUTH_SESSION_KEY,
   clearTokens,
   ensureValidAccessToken,
   getNextRefreshAttemptTimestamp,
+  getProxyScopedCredential,
   getProxyScopedToken,
   getRefreshAlarmTimestamp,
   getTokens,
@@ -104,6 +106,7 @@ async function persistVpnDisabled(): Promise<void> {
 type StoredProxySelection = {
   selectionMode?: ProxySelectionMode;
   manualServerId?: string;
+  preferredCountry?: string;
 };
 
 function readStorage(keys: string[]): Promise<Record<string, any>> {
@@ -150,6 +153,7 @@ async function readProxyFailoverState(): Promise<ProxyFailoverState> {
     manualServerId: selectionMode === 'manual' && typeof selection.manualServerId === 'string'
       ? selection.manualServerId
       : '',
+    preferredCountry: typeof selection.preferredCountry === 'string' ? selection.preferredCountry : undefined,
     activeServer,
     phase,
     retryAttempt: finiteInteger(metadata.retryAttempt, 0, 0, 5),
@@ -160,9 +164,26 @@ async function readProxyFailoverState(): Promise<ProxyFailoverState> {
   };
 }
 
+const firefoxRoute = browserAdapter.target === 'firefox' ? createFirefoxProxyRouter({
+  readState: readProxyFailoverState,
+  hasPermissions: hasRequiredVpnPermissions,
+  getCredential: getProxyScopedCredential,
+  now: Date.now,
+}) : null;
+
+function invalidateScopedCredential(): void {
+  invalidateProxyScopedToken();
+  firefoxRoute?.invalidate();
+}
+
+function routeKey(state: Partial<ProxyFailoverState> | undefined): string {
+  const server = state?.activeServer;
+  return JSON.stringify([state?.enabled, state?.phase, server?.id, server?.endpoint, server?.port, server?.transports]);
+}
+
 async function writeProxyFailoverState(state: ProxyFailoverState): Promise<void> {
-  const stored = await readStorage(['store', 'server']);
-  await chrome.storage.local.set({
+  const stored = await readStorage(['store', 'server', PROXY_FAILOVER_STORAGE_KEY]);
+  const updated = {
     store: { ...(stored.store || {}), state: state.enabled },
     server: {
       ...(stored.server || {}),
@@ -171,27 +192,34 @@ async function writeProxyFailoverState(state: ProxyFailoverState): Promise<void>
       manualServerId: state.manualServerId,
     },
     [PROXY_FAILOVER_STORAGE_KEY]: state,
-  });
+  };
+  const changes = Object.fromEntries(Object.entries(updated).filter(([key, value]) =>
+    JSON.stringify(value) !== JSON.stringify(stored[key])));
+  if (!Object.keys(changes).length) return;
+  const routeChanged = routeKey(stored[PROXY_FAILOVER_STORAGE_KEY]) !== routeKey(state);
+  if (routeChanged && state.enabled) firefoxRoute?.block();
+  try {
+    await chrome.storage.local.set(changes);
+  } finally {
+    if (routeChanged) firefoxRoute?.invalidate();
+  }
 }
-
-const failoverAdapter = createBrowserRuntimeAdapter(
-  process.env.BROWSER,
-  chrome,
-  browser as unknown as Parameters<typeof createBrowserRuntimeAdapter>[2],
-);
 
 const proxyFailover = createProxyFailoverRuntime({
   readState: readProxyFailoverState,
   writeState: writeProxyFailoverState,
-  listAutomaticCandidates: () => serverManager.loadProxyCandidates(),
+  listAutomaticCandidates: (signal) => serverManager.loadProxyCandidates(signal),
   getManualCandidate: (serverId) => serverManager.getManualCandidate(serverId),
-  probe: probeCandidateHTTPS,
+  probe: (candidate, signal) => probeCandidateHTTPS(candidate, fetch, undefined, signal),
   updateProbeBypass: async (candidates) => setProbeBypassURLs(candidates.map((candidate) => candidate.probe_url)),
   getScopedCredential: getProxyScopedToken,
-  invalidateScopedCredential: invalidateProxyScopedToken,
-  applyProxy: (proxy) => failoverAdapter.applyProxy(proxy, currentBypassDomains()),
-  applyBlockProxy: applyBlockedProxy,
-  resetProxy: () => failoverAdapter.resetProxy(),
+  invalidateScopedCredential,
+  applyProxy: (proxy) => browserAdapter.applyProxy(proxy, currentBypassDomains()),
+  applyBlockProxy: () => {
+    firefoxRoute?.block();
+    return applyBlockedProxy();
+  },
+  resetProxy: () => browserAdapter.resetProxy(),
   scheduleRetry: async (when) => {
     if (chrome.alarms?.create) chrome.alarms.create(PROXY_FAILOVER_ALARM, { when });
   },
@@ -202,7 +230,8 @@ const proxyFailover = createProxyFailoverRuntime({
   showFailure: showFailureBadge,
   showDisconnected: async () => disableBadge(),
   now: () => Date.now(),
-  random: () => Math.random(),
+  random: Math.random,
+  restoreConnected: () => firefoxRoute !== null,
 });
 
 const proxyRuntime = createProxyRuntime({
@@ -234,10 +263,23 @@ type BackgroundMessage = {
   type?: string;
   serverId?: string;
   selectionMode?: ProxySelectionMode;
+  forceRefresh?: boolean;
 };
 
+let viewSession: Promise<boolean> | null = null;
+function validateViewSession(): Promise<boolean> {
+  if (!viewSession) {
+    viewSession = ensureValidAccessToken().then(Boolean).finally(() => { viewSession = null; });
+  }
+  return viewSession;
+}
+
 const handlers: Record<string, (message: BackgroundMessage) => Promise<unknown>> = {
-  loadServers: async () => serverManager.loadServers(),
+  loadServers: (message) => serverManager.loadServers(message.forceRefresh === true, message.serverId),
+  getViewSession: async () => {
+    const signedIn = await validateViewSession();
+    return { signedIn, status: signedIn ? await readProxyFailoverState() : null };
+  },
   loadUser: async () => user.loadUser(),
   getProxyFailoverStatus: readProxyFailoverState,
   connectProxy: async () => {
@@ -268,8 +310,8 @@ proxyRuntime.restoreProxySession().catch((error) => {
 });
 
 const proxyAuthHandler = createProxyAuthenticationHandler({
-  getToken: getProxyScopedToken,
-  invalidateToken: invalidateProxyScopedToken,
+  getToken: firefoxRoute ? firefoxRoute.getToken : getProxyScopedToken,
+  invalidateToken: invalidateScopedCredential,
   onUnavailable: async () => { await proxyFailover.noteProxyFailure(); },
 });
 const proxyErrorHandler = (error: unknown) => {
@@ -286,7 +328,9 @@ let tabListenerRegistered = false;
 
 function registerProxyListeners(): void {
   if (proxyListenersRegistered) return;
-  proxyListenersRegistered = browserAdapter.registerProxyRouting(handleProxy, proxyErrorHandler);
+  proxyListenersRegistered = browserAdapter.registerProxyRouting(
+    firefoxRoute?.handleProxy || (() => undefined), proxyErrorHandler,
+  );
   if (!proxyListenersRegistered) log.warn('boot', 'Browser proxy routing API is unavailable');
 }
 
@@ -335,8 +379,12 @@ function registerAllListeners(): void {
 
 registerAllListeners();
 
-chrome.permissions?.onAdded?.addListener(() => registerAllListeners());
+chrome.permissions?.onAdded?.addListener(() => {
+  firefoxRoute?.invalidate();
+  registerAllListeners();
+});
 chrome.permissions?.onRemoved?.addListener((removed) => {
+  firefoxRoute?.invalidate();
   void proxyRuntime.handlePermissionRemoval(removed).catch((error) => {
     log.warn('permissions', 'Unable to process permission revocation:', error?.message || error);
   });
@@ -354,7 +402,7 @@ chrome.runtime?.onInstalled?.addListener(() => {
 
 chrome.alarms?.onAlarm?.addListener((alarm) => {
   if (alarm.name === PROXY_FAILOVER_ALARM) {
-    void proxyFailover.recover().catch((error) => log.error('failover', 'Scheduled recovery failed:', error));
+    void proxyFailover.restore().catch((error) => log.error('failover', 'Scheduled recovery failed:', error));
     return;
   }
   if (alarm.name !== TOKEN_REFRESH_ALARM) return;
@@ -365,7 +413,22 @@ chrome.alarms?.onAlarm?.addListener((alarm) => {
 
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
-  if (!changes.access_token_enc && !changes.refresh_token_enc && !changes.token_expires_at) return;
+  const store = changes.store as { oldValue?: { state?: boolean }; newValue?: { state?: boolean } } | undefined;
+  if ((store && store.oldValue?.state !== store.newValue?.state) ||
+      (changes[PROXY_FAILOVER_STORAGE_KEY] &&
+        routeKey(changes[PROXY_FAILOVER_STORAGE_KEY].oldValue as Partial<ProxyFailoverState> | undefined) !==
+          routeKey(changes[PROXY_FAILOVER_STORAGE_KEY].newValue as Partial<ProxyFailoverState> | undefined))) {
+    firefoxRoute?.invalidate();
+  }
+  const session = changes[AUTH_SESSION_KEY];
+  if ((session && session.oldValue !== session.newValue) ||
+      (changes.access_token_enc && !changes.access_token_enc.newValue)) {
+    invalidateScopedCredential();
+  } else if (changes.access_token_enc || changes.refresh_token_enc || changes.token_expires_at) {
+    firefoxRoute?.invalidate();
+  } else {
+    return;
+  }
   void scheduleTokenRefresh().catch((error) => {
     log.error('alarm', 'Unable to reschedule token refresh:', error);
   });

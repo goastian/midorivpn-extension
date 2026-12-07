@@ -1,4 +1,3 @@
-import { getProxyScopedToken } from '../lib/api';
 import { createBrowserRuntimeAdapter } from '../runtime/browser-adapter';
 import log from './logger';
 import { hasRequiredVpnPermissions } from './permissions';
@@ -12,10 +11,10 @@ const staticBypassDomains = buildBypassDomains({
   apiUrl: process.env.API_URL || '',
   authentikIssuer: process.env.AUTHENTIK_ISSUER || '',
 });
-let probeBypassDomains: string[] = [];
+let bypassDomains = new Set(staticBypassDomains);
 
 export function setProbeBypassURLs(values: string[]): void {
-  probeBypassDomains = [...new Set(values.flatMap((value) => {
+  const probeBypassDomains = values.flatMap((value) => {
     try {
       const parsed = new URL(value);
       if (parsed.protocol !== 'https:' || parsed.pathname !== '/.well-known/midorivpn/edge-health' ||
@@ -24,11 +23,12 @@ export function setProbeBypassURLs(values: string[]): void {
     } catch {
       return [];
     }
-  }))];
+  });
+  bypassDomains = new Set([...staticBypassDomains, ...probeBypassDomains]);
 }
 
 export function currentBypassDomains(): string[] {
-  return [...new Set([...staticBypassDomains, ...probeBypassDomains])];
+  return [...bypassDomains];
 }
 
 interface ExtensionStorage {
@@ -53,51 +53,89 @@ const getLocalStorage = (keys: string[]): Promise<ExtensionStorage> =>
 
 const blockProxyRequest = (): ProxyDecision => ({ type: 'https', host: '127.0.0.1', port: 1 });
 
-export const handleProxy = async (details: { url: string }): Promise<ProxyDecision> => {
-  try {
-    const hostname = new URL(details.url).hostname;
-    if (currentBypassDomains().includes(hostname)) return { type: 'direct' };
-
-    const storage = await getLocalStorage(['store', 'server']);
-    if (!storage.store?.state) return { type: 'direct' };
-    if (!(await hasRequiredVpnPermissions())) {
-      log.warn('proxy', 'Required browser permissions are unavailable; blocking request');
-      return blockProxyRequest();
-    }
-
-    const proxyServer = resolveProxyServer(storage.server?.active);
-    if (!proxyServer) {
-      log.warn('proxy', 'No secure proxy server is configured');
-      return blockProxyRequest();
-    }
-
-    let token: string | null = null;
-    for (let attempt = 0; attempt < 4 && !token; attempt += 1) {
-      if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 300));
-      try {
-        token = await getProxyScopedToken();
-      } catch {
-        // A short credential refresh may overlap several proxy requests.
-      }
-    }
-    if (!token) {
-      log.warn('proxy', 'Scoped proxy credentials are unavailable; blocking request');
-      return blockProxyRequest();
-    }
-
-    return {
-      type: 'https',
-      host: proxyServer.host,
-      port: proxyServer.port,
-      username: 'midorivpn',
-      password: token,
-      proxyAuthorizationHeader: `Bearer ${token}`,
-    };
-  } catch {
-    log.error('proxy', 'Unable to resolve proxy route');
-    return blockProxyRequest();
-  }
+type RoutingInputs = {
+  enabled: boolean;
+  phase: string;
+  activeServer: (ActiveServer & { id: string }) | null;
 };
+
+interface RoutingDependencies {
+  readState(): Promise<RoutingInputs>;
+  hasPermissions(): Promise<boolean>;
+  getCredential(serverId: string): Promise<{ token: string; expiresAt: number } | null>;
+  now(): number;
+}
+
+export function createFirefoxProxyRouter(dependencies: RoutingDependencies) {
+  type Snapshot = { decision: ProxyDecision; expiresAt: number };
+  let snapshot: Snapshot | null = null;
+  let pending: Promise<Snapshot> | null = null;
+  const blocked: Snapshot = { decision: blockProxyRequest(), expiresAt: Infinity };
+
+  async function build(): Promise<Snapshot> {
+    const state = await dependencies.readState();
+    if (!state.enabled) return { decision: { type: 'direct' }, expiresAt: Infinity };
+    const proxy = resolveProxyServer(state.activeServer);
+    if (state.phase !== 'connected' || !state.activeServer || !proxy || !(await dependencies.hasPermissions())) {
+      return blocked;
+    }
+    const credential = await dependencies.getCredential(state.activeServer.id);
+    if (!credential || credential.expiresAt <= dependencies.now()) {
+      return { ...blocked, expiresAt: dependencies.now() + 1_000 };
+    }
+    return {
+      expiresAt: credential.expiresAt,
+      decision: {
+        type: 'https',
+        host: proxy.host,
+        port: proxy.port,
+        username: 'midorivpn',
+        password: credential.token,
+        proxyAuthorizationHeader: `Bearer ${credential.token}`,
+      },
+    };
+  }
+
+  function route(): ProxyDecision | Promise<ProxyDecision> {
+    if (snapshot && snapshot.expiresAt > dependencies.now()) return snapshot.decision;
+    if (!pending) {
+      const attempt = build().catch(() => ({ ...blocked, expiresAt: dependencies.now() + 1_000 }));
+      pending = attempt;
+      void attempt.then((result) => {
+        if (pending !== attempt) return;
+        snapshot = result;
+        pending = null;
+      });
+    }
+    const attempt = pending;
+    return attempt.then((result) =>
+      snapshot === result && result.expiresAt > dependencies.now() ? result.decision : blocked.decision);
+  }
+
+  function invalidate(): void {
+    snapshot = null;
+    pending = null;
+  }
+
+  return {
+    handleProxy(details: { url: string }): ProxyDecision | Promise<ProxyDecision> {
+      try {
+        if (bypassDomains.has(new URL(details.url).hostname)) return { type: 'direct' };
+        return route();
+      } catch {
+        return blocked.decision;
+      }
+    },
+    async getToken() {
+      return (await route()).password ?? null;
+    },
+    invalidate,
+    block() {
+      invalidate();
+      snapshot = blocked;
+    },
+  };
+}
 
 export const debugProxyState = async (): Promise<Record<string, unknown>> => {
   const storage = await getLocalStorage(['store', 'server', 'access_token_enc']);

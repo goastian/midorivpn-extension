@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  createBatchedSelector,
   createProxyFailoverRuntime,
   defaultProxyFailoverState,
   probeCandidateHTTPS,
@@ -28,9 +29,9 @@ function harness(initial: Partial<ProxyFailoverState> = {}) {
   const deps = {
     readState: vi.fn(async () => structuredClone(state)),
     writeState: vi.fn(async (next: ProxyFailoverState) => { state = structuredClone(next); }),
-    listAutomaticCandidates: vi.fn(async () => candidates),
+    listAutomaticCandidates: vi.fn(async (_signal?: AbortSignal) => candidates),
     getManualCandidate: vi.fn(async (id: string) => candidates.find((item) => item.id === id) || null),
-    probe: vi.fn<(item: ProxyCandidate) => Promise<number | null>>(async (item) => item.id === 'fast' ? 10 : 30),
+    probe: vi.fn<(item: ProxyCandidate, signal?: AbortSignal) => Promise<number | null>>(async (item) => item.id === 'fast' ? 10 : 30),
     updateProbeBypass: vi.fn(async () => undefined),
     getScopedCredential: vi.fn(async () => 'opaque'),
     invalidateScopedCredential: vi.fn(),
@@ -74,6 +75,38 @@ describe('proxy failover selector', () => {
       async () => 10,
     );
     expect(selected?.id).toBe('b');
+  });
+
+  it('tries four certified candidates by priority and expands only inside the preferred country', async () => {
+    const eligible = Array.from({ length: 8 }, (_, index) => candidate(`edge-${index}`, 10 - index));
+    const probe = vi.fn(async (item: ProxyCandidate) => eligible.indexOf(item) < 4 ? null : 20);
+    const prepare = vi.fn(async (_batch: ProxyCandidate[]) => undefined);
+    const select = createBatchedSelector(Date.now);
+    const foreign = { ...candidate('foreign', 100), country_code: 'GB' };
+    await expect(select([foreign, ...eligible], probe, prepare, new AbortController().signal, 'do'))
+      .resolves.toEqual(eligible[4]);
+    expect(prepare.mock.calls.map(([batch]) => batch)).toEqual([eligible.slice(0, 4), eligible.slice(4)]);
+    expect(probe).toHaveBeenCalledTimes(16);
+  });
+
+  it('expands a healthy but slow first batch and keeps the best reachable median', async () => {
+    const eligible = Array.from({ length: 8 }, (_, index) => candidate(`edge-${index}`, 10 - index));
+    const probe = vi.fn(async (item: ProxyCandidate) => eligible.indexOf(item) < 4 ? 75 : 20);
+    const select = createBatchedSelector(Date.now);
+    await expect(select(eligible, probe, async () => {}, new AbortController().signal)).resolves.toEqual(eligible[4]);
+    expect(probe).toHaveBeenCalledTimes(24);
+  });
+
+  it('uses three recent candidates and explores one unmeasured candidate at equal priority', async () => {
+    const eligible = Array.from({ length: 6 }, (_, index) => candidate(`edge-${index}`));
+    const probe = vi.fn(async (item: ProxyCandidate) => item === eligible[4] ? 5 : 30);
+    const select = createBatchedSelector(Date.now);
+    const signal = new AbortController().signal;
+    await select(eligible, probe, async () => {}, signal);
+    expect(probe).toHaveBeenCalledTimes(12);
+    probe.mockClear();
+    await expect(select(eligible, probe, async () => {}, signal)).resolves.toEqual(eligible[4]);
+    expect(probe).toHaveBeenCalledTimes(12);
   });
 
   it('keeps jitter within ±20 percent at every capped backoff step', () => {
@@ -206,6 +239,33 @@ describe('proxy failover lifecycle', () => {
     await expect(manual).resolves.toBe(true);
     expect(shared.state()).toMatchObject({ selectionMode: 'manual', manualServerId: 'slow', phase: 'connected' });
     expect(shared.state().activeServer?.id).toBe('slow');
+  });
+
+  it.each(['disconnect', 'setSelection'] as const)('aborts active probes on %s', async (action) => {
+    const { runtime, deps } = harness();
+    const aborted = vi.fn();
+    deps.probe.mockImplementationOnce((item, signal) => probeCandidateHTTPS(item, (_url, options) =>
+      new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => {
+          aborted();
+          reject(options.signal?.reason);
+        }, { once: true });
+      }), undefined, signal));
+    const connecting = runtime.connect();
+    await vi.waitFor(() => expect(deps.probe).toHaveBeenCalled());
+    if (action === 'disconnect') await runtime.disconnect();
+    else await runtime.setSelection('manual', 'slow');
+    await expect(connecting).resolves.toBe(false);
+    expect(aborted).toHaveBeenCalledOnce();
+    expect(deps.updateProbeBypass).toHaveBeenLastCalledWith([]);
+  });
+
+  it('wakes a connected session without sweeping the catalog', async () => {
+    const { runtime, deps, state } = harness({ enabled: true, phase: 'connected', activeServer: candidate('fast') });
+    await expect(runtime.restore()).resolves.toBe(true);
+    expect(state().activeServer?.id).toBe('fast');
+    expect(deps.probe).not.toHaveBeenCalled();
+    expect(deps.listAutomaticCandidates).not.toHaveBeenCalled();
   });
 
   it('does not resurrect a proxy after disconnect wins an in-flight recovery', async () => {

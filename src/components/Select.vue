@@ -25,39 +25,44 @@
         </button>
 
         <!-- Dropdown panel -->
-        <div v-if="open" class="selector-menu" role="listbox">
-            <div v-if="isLoading" class="selector-loading row items-center justify-center ga-sm">
-                <svg class="spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10" stroke="#cbd5e1" stroke-width="2.5" />
-                    <path d="M12 2a10 10 0 0 1 10 10" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" />
-                </svg>
-                <span>Fetching server network…</span>
-            </div>
-            <template v-else-if="allOptions.length">
-                <button
-                    v-for="opt in allOptions"
-                    :key="opt.id"
-                    type="button"
-                    class="selector-item row items-center justify-between"
-                    :class="{ active: selectedId === opt.id }"
-                    role="option"
-                    :aria-selected="selectedId === opt.id"
-                    @click="pick(opt)"
-                >
-                    <div class="row items-center ga-sm item-content">
-                        <span class="item-flag">{{ getCountryFlag(opt.country_code) }}</span>
-                        <div class="item-main column">
-                            <span class="item-label">{{ opt.label }}</span>
-                        </div>
-                    </div>
-                    <svg v-if="selectedId === opt.id" class="item-check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <path d="M20 6 9 17l-5-5" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+        <div v-if="open" class="selector-menu">
+            <button type="button" class="selector-refresh" :disabled="isLoading" @click="vpn.loadServers(true)">
+                Refresh servers
+            </button>
+            <div role="listbox" aria-label="VPN servers">
+                <div v-if="isLoading" class="selector-loading row items-center justify-center ga-sm">
+                    <svg class="spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <circle cx="12" cy="12" r="10" stroke="#cbd5e1" stroke-width="2.5" />
+                        <path d="M12 2a10 10 0 0 1 10 10" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" />
                     </svg>
-                </button>
-            </template>
+                    <span>Fetching server network…</span>
+                </div>
+                <template v-else>
+                    <button
+                        v-for="opt in allOptions"
+                        :key="opt.id"
+                        type="button"
+                        class="selector-item row items-center justify-between"
+                        :class="{ active: selectedId === opt.id }"
+                        role="option"
+                        :aria-selected="selectedId === opt.id"
+                        @click="pick(opt)"
+                    >
+                        <div class="row items-center ga-sm item-content">
+                            <span class="item-flag">{{ getCountryFlag(opt.country_code) }}</span>
+                            <div class="item-main column">
+                                <span class="item-label">{{ opt.label }}</span>
+                            </div>
+                        </div>
+                        <svg v-if="selectedId === opt.id" class="item-check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                            <path d="M20 6 9 17l-5-5" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </button>
+                </template>
 
-            <div v-else class="selector-empty">
-                {{ emptyMessage }}
+                <div v-if="!isLoading && !vpn.servers.length" class="selector-empty">
+                    {{ emptyMessage }}
+                </div>
             </div>
         </div>
     </div>
@@ -82,7 +87,6 @@ export default {
         return {
             vpn: useVpnStore(),
             open: false,
-            loading: false,
         };
     },
 
@@ -110,7 +114,7 @@ export default {
         },
 
         isLoading() {
-            return this.loading || this.vpn.serversLoading;
+            return this.vpn.serversLoading;
         },
 
         showTriggerLoading() {
@@ -152,12 +156,7 @@ export default {
                 return;
             }
             this.open = true;
-            this.loading = true;
-            try {
-                await this.vpn.loadServers();
-            } finally {
-                this.loading = false;
-            }
+            await this.vpn.loadServers();
         },
 
         async pick(opt) {
@@ -278,6 +277,24 @@ export default {
     z-index: 150;
 }
 
+.selector-refresh {
+    position: sticky;
+    top: 0;
+    width: 100%;
+    padding: .35rem .6rem;
+    background: #F8FAFC;
+    color: #075985;
+    border: 0;
+    border-radius: .4rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+.selector-refresh:disabled {
+    opacity: .6;
+    cursor: default;
+}
+
 .selector-item {
     width: 100%;
     border: 0;
@@ -347,7 +364,9 @@ export default {
 }
 
 .spinner {
-    animation: spin .75s linear infinite;
+    @media (prefers-reduced-motion: no-preference) {
+        animation: spin .75s linear infinite;
+    }
     flex-shrink: 0;
 }
 

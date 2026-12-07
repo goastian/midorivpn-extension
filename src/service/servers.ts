@@ -1,4 +1,4 @@
-import { api } from '../lib/api';
+import { api, getAuthSessionKey } from '../lib/api';
 import log from '../utils/logger';
 import { resolveProxyServer, type ActiveServer } from '../utils/proxy-routing';
 import type { ProxyCandidate } from '../runtime/proxy-failover';
@@ -28,88 +28,82 @@ export interface ServerLoadResult {
 const SERVER_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export class ServerManager {
-    private serversCache: ServerLoadResult = {
-        servers: null,
-        active: null,
-        meta: {
-            total: 0,
-            eligibleProxy: 0,
-            filteredOut: 0,
-            source: 'init',
-            error: null,
-        },
-    };
+    private account: string | null = null;
+    private cache: { result: ServerLoadResult; expiresAt: number; absent: Set<string> } | null = null;
+    private pending: Promise<ServerLoadResult> | null = null;
 
-    private lastFetch = 0;
-
-    async loadServers(forceRefresh = false): Promise<ServerLoadResult> {
-        const now = Date.now();
-
-        if (!forceRefresh && this.serversCache.servers && now - this.lastFetch < SERVER_CACHE_TTL_MS) {
-            const count = this.serversCache.servers.length;
-            if (count > 0) {
-                this.serversCache.meta = {
-                    ...this.serversCache.meta,
-                    source: 'cache',
-                    error: null,
-                };
-                return this.serversCache;
-            }
-
-            // Never retain an empty cache for the full TTL: transport health
-            // may recover before the next popup is opened.
-            log.diag('servers', 'cache-empty -> refetch', {
-                ageMs: now - this.lastFetch,
-                ttlMs: SERVER_CACHE_TTL_MS,
-            });
+    async loadServers(forceRefresh = false, requiredServerId = ''): Promise<ServerLoadResult> {
+        const account = await getAuthSessionKey();
+        if (this.account !== account) {
+            this.account = account;
+            this.cache = null;
+            this.pending = null;
         }
+        if (!account) throw new Error('Login session expired');
 
+        const cache = this.cache;
+        if (!this.pending && !forceRefresh && cache && cache.expiresAt > Date.now() &&
+            (!requiredServerId || cache.absent.has(requiredServerId) ||
+                cache.result.servers?.some((server) => server.id === requiredServerId))) {
+            return { ...cache.result, meta: { ...cache.result.meta, source: 'cache' } };
+        }
+        if (!this.pending) {
+            const network = this.fetchServers().then(async (result) => {
+                if (this.account !== account || await getAuthSessionKey() !== account || this.pending !== network) {
+                    throw new Error('Login session changed while loading the catalog');
+                }
+                this.cache = result.servers?.length
+                    ? { result, expiresAt: Date.now() + SERVER_CACHE_TTL_MS, absent: new Set() }
+                    : null;
+                return result;
+            }).finally(() => {
+                if (this.pending === network) this.pending = null;
+            });
+            this.pending = network;
+        }
+        const result = await this.pending;
+        if (requiredServerId && this.cache?.result === result &&
+            !result.servers?.some((server) => server.id === requiredServerId)) {
+            this.cache.absent.add(requiredServerId);
+        }
+        return result;
+    }
+
+    private async fetchServers(): Promise<ServerLoadResult> {
         try {
-            log.diag('servers', 'cache-miss -> fetching /api/v1/control/servers');
             const servers = await api.get<ServerRecord[]>('/api/v1/control/servers');
             const total = Array.isArray(servers) ? servers.length : 0;
-            const proxyServers = Array.isArray(servers)
+            const eligible = Array.isArray(servers)
                 ? servers.filter((server) => resolveProxyServer(server) !== null)
                 : [];
 
-            log.diag('servers', proxyServers.length > 0 ? 'fetched' : 'fetched-empty', {
-                total,
-                eligibleProxy: proxyServers.length,
-                filteredOut: total - proxyServers.length,
-            });
-            this.serversCache.servers = proxyServers;
-            this.lastFetch = now;
-            this.serversCache.meta = {
-                total,
-                eligibleProxy: proxyServers.length,
-                filteredOut: total - proxyServers.length,
-                source: 'network',
-                error: null,
+            return {
+                servers: eligible,
+                active: null,
+                meta: { total, eligibleProxy: eligible.length, filteredOut: total - eligible.length, source: 'network', error: null },
             };
-            return this.serversCache;
         } catch (error) {
             log.error('servers', 'Error loading servers:', error);
-            this.serversCache.meta = {
-                ...this.serversCache.meta,
-                source: 'error',
-                error: error instanceof Error ? error.message : String(error),
+            return {
+                servers: null,
+                active: null,
+                meta: {
+                    total: 0, eligibleProxy: 0, filteredOut: 0, source: 'error',
+                    error: error instanceof Error ? error.message : String(error),
+                },
             };
-            return this.serversCache;
         }
     }
 
-    getServers(): ServerLoadResult {
-        return this.serversCache;
-    }
-
-    async loadProxyCandidates(): Promise<ProxyCandidate[]> {
-        const payload = await api.get<unknown>('/api/v1/control/servers/candidates?protocol=proxy');
+    async loadProxyCandidates(signal?: AbortSignal): Promise<ProxyCandidate[]> {
+        const path = '/api/v1/control/servers/candidates?protocol=proxy';
+        const payload = signal ? await api.get<unknown>(path, { signal }) : await api.get<unknown>(path);
         if (!Array.isArray(payload)) throw new Error('Invalid proxy candidate response');
         return payload.map(normalizeProxyCandidate);
     }
 
     async getManualCandidate(serverId: string): Promise<ProxyCandidate | null> {
-        const result = await this.loadServers(true);
+        const result = await this.loadServers(true, serverId);
         const server = result.servers?.find((entry) => entry.id === serverId);
         if (!server) return null;
         const proxy = resolveProxyServer(server);

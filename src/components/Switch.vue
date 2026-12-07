@@ -1,6 +1,6 @@
 <template>
     <div class="container-control">
-        <div v-if="storage.state" class="status-pill active row items-center ga-xs">
+        <div v-if="vpn.enabled" class="status-pill active row items-center ga-xs">
             <span class="pulse-dot active"></span>
             <span class="status-text">{{ phase === 'connected' ? 'Connected' : 'Reconnecting' }}</span>
         </div>
@@ -9,14 +9,14 @@
             <span class="status-text">Disconnected</span>
         </div>
 
-        <div class="control-wrapper" :class="{ 'connected': storage.state }">
-            <div v-if="storage.state" class="pulse-ring"></div>
+        <div class="control-wrapper" :class="{ 'connected': vpn.enabled }">
+            <div v-if="vpn.enabled" class="pulse-ring"></div>
             <div class="control-socket">
                 <button
                     class="btn-control row items-center justify-center"
-                    :class="{ 'active': storage.state, 'connecting': connecting }"
-                    :disabled="connecting"
-                    :aria-label="storage.state ? 'Disconnect' : 'Connect'"
+                    :class="{ 'active': vpn.enabled, 'connecting': connecting }"
+                    :disabled="connecting && !vpn.enabled"
+                    :aria-label="vpn.enabled ? 'Disconnect' : 'Connect'"
                     @click="enableproxy"
                 >
                     <svg v-if="connecting" class="spinner" width="36" height="36" viewBox="0 0 24 24" fill="none">
@@ -37,88 +37,52 @@
 </template>
 
 <script>
-import useStore from '../stores/useStore';
+import useVpnStore from '../stores/useVpnStore';
+import { sendBackgroundMessage } from '../utils/background-message.js';
 import { hasRequiredVpnPermissions } from '../utils/permissions';
-
-function sendBackgroundMessage(type) {
-    return new Promise((resolve, reject) => {
-        chrome.runtime.sendMessage({ type }, (response) => {
-            if (chrome.runtime?.lastError) {
-                reject(new Error(chrome.runtime.lastError.message));
-                return;
-            }
-            if (!response?.success) {
-                reject(new Error(response?.error || 'Background request failed'));
-                return;
-            }
-            resolve(response.data);
-        });
-    });
-}
 
 export default {
     data() {
         return {
-            storage: useStore(),
+            vpn: useVpnStore(),
             permissionError: '',
             connecting: false,
-            phase: 'off',
+            intent: 0,
         }
     },
 
-    async created() {
-        try {
-            const status = await sendBackgroundMessage('getProxyFailoverStatus');
-            await this.applyStatus(status);
-        } catch {
-            // The persisted Pinia state remains a safe fallback while a fresh
-            // service worker starts.
-        }
-    },
-
-    mounted() {
-        this._failoverListener = (changes, area) => {
-            if (area !== 'local' || !changes.midori_proxy_failover_v1?.newValue) return;
-            void this.applyStatus(changes.midori_proxy_failover_v1.newValue);
-        };
-        chrome.storage.onChanged.addListener(this._failoverListener);
-    },
-
-    beforeUnmount() {
-        if (this._failoverListener) chrome.storage.onChanged.removeListener(this._failoverListener);
+    computed: {
+        phase() {
+            return this.vpn.failoverPhase;
+        },
     },
 
     methods: {
         async enableproxy() {
-            if (this.connecting) return;
+            if (this.connecting && !this.vpn.enabled) return;
+            const intent = ++this.intent;
+            const disconnecting = this.vpn.enabled;
             this.permissionError = '';
             this.connecting = true;
             try {
-                if (!this.storage.state) {
-                    if (!(await hasRequiredVpnPermissions())) {
-                        this.permissionError = 'Allow MidoriVPN access to all sites in your browser’s extension settings.';
-                        return;
-                    }
-                    const status = await sendBackgroundMessage('connectProxy');
-                    await this.applyStatus(status);
-                    if (status.phase !== 'connected') {
-                        this.permissionError = 'No reachable proxy server. Retrying securely.';
-                    }
-                } else {
-                    await this.applyStatus(await sendBackgroundMessage('disconnectProxy'));
+                if (!disconnecting && !(await hasRequiredVpnPermissions())) {
+                    this.permissionError = 'Allow MidoriVPN access to all sites in your browser’s extension settings.';
+                    return;
+                }
+                const status = await sendBackgroundMessage({ type: disconnecting ? 'disconnectProxy' : 'connectProxy' });
+                if (this.intent !== intent) return;
+                this.vpn.applyFailoverStatus(status);
+                if (!disconnecting && status.phase === 'retrying') {
+                    this.permissionError = 'No reachable proxy server. Retrying securely.';
                 }
             } catch (err) {
-                this.permissionError = err?.message || 'Connection error';
+                if (this.intent === intent) this.permissionError = err?.message || 'Connection error';
             } finally {
-                this.connecting = false;
+                if (this.intent === intent) this.connecting = false;
             }
         },
+    },
 
-        async applyStatus(status) {
-            this.phase = status?.phase || 'off';
-            await this.storage.setState(status?.enabled === true);
-        },
-    }
 }
 </script>
 
@@ -171,12 +135,6 @@ export default {
 .pulse-dot.active {
     background-color: #10B981;
     box-shadow: 0 0 8px #10B981;
-    animation: live-blink 1.8s infinite ease-in-out;
-}
-
-@keyframes live-blink {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: .4; transform: scale(.85); }
 }
 
 .control-wrapper {
@@ -190,7 +148,9 @@ export default {
     inset: -6px;
     border-radius: 50%;
     border: 2px solid rgba(16, 185, 129, 0.45);
-    animation: ring-pulse 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    @media (prefers-reduced-motion: no-preference) {
+        animation: ring-pulse 2s cubic-bezier(0.215, 0.61, 0.355, 1) 2 both;
+    }
     pointer-events: none;
 }
 
@@ -261,7 +221,9 @@ export default {
 }
 
 .spinner {
-    animation: spin .75s linear infinite;
+    @media (prefers-reduced-motion: no-preference) {
+        animation: spin .75s linear infinite;
+    }
 }
 
 @keyframes spin {

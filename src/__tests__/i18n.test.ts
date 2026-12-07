@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUTH_ERROR_MESSAGES, authErrorMessage } from '../i18n/popup';
+import { AUTH_ERROR_MESSAGES, POPUP_MESSAGES, authErrorMessage, resolvePopupLocale } from '../i18n/popup';
 import { WELCOME_MESSAGES, resolveWelcomeLocale } from '../i18n/welcome';
 
 describe('extension i18n modules', () => {
@@ -15,6 +15,15 @@ describe('extension i18n modules', () => {
         expect(resolveWelcomeLocale('es-DO')).toBe('es');
         expect(resolveWelcomeLocale('de-DE')).toBe('es');
         expect(resolveWelcomeLocale(undefined)).toBe('es');
+    });
+
+    it('keeps all popup and panel labels in parity across English, Spanish and Portuguese', () => {
+        const keys = Object.keys(POPUP_MESSAGES.en).sort();
+        expect(Object.keys(POPUP_MESSAGES.es).sort()).toEqual(keys);
+        expect(Object.keys(POPUP_MESSAGES.pt).sort()).toEqual(keys);
+        expect(resolvePopupLocale('pt-BR')).toBe('pt');
+        expect(resolvePopupLocale('es-CO')).toBe('es');
+        expect(resolvePopupLocale('de-DE')).toBe('en');
     });
 
     it('renders only reviewed authentication error codes', () => {

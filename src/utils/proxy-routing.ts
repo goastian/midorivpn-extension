@@ -52,3 +52,12 @@ export function buildBypassDomains({ apiUrl, authentikIssuer }: BypassConfig = {
     safeHost(authentikIssuer);
     return ['localhost', '127.0.0.1', ...extras];
 }
+
+
+export function isLocalProxyBypass(host: string): boolean {
+    return host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' ||
+        host === '0.0.0.0' || host === '[::]' || host === '[::ffff:0:0]' ||
+        (host.startsWith('[') && /^\[fe[89ab][0-9a-f]:/.test(host)) ||
+        ((host.startsWith('127.') || host.startsWith('169.254.')) &&
+            /^(?:127\.\d{1,3}|169\.254)\.\d{1,3}\.\d{1,3}$/.test(host));
+}

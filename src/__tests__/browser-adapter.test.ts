@@ -2,14 +2,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { createBrowserRuntimeAdapter } from '../runtime/browser-adapter';
 
 function chromeAPI() {
-  const set = vi.fn((_details, done) => done());
+  let value: unknown;
+  const set = vi.fn((details, done) => { value = details.value; done(); });
+  const get = vi.fn((_details, done) => done({ value, levelOfControl: 'controlled_by_this_extension' }));
+  const clear = vi.fn((_details, done) => done());
   const authAddListener = vi.fn();
   const proxyErrorAddListener = vi.fn();
   return {
     runtime: { lastError: undefined },
-    proxy: { settings: { set }, onProxyError: { addListener: proxyErrorAddListener } },
+    proxy: { settings: { set, get, clear }, onProxyError: { addListener: proxyErrorAddListener } },
     webRequest: { onAuthRequired: { addListener: authAddListener } },
     set,
+    get,
+    clear,
     authAddListener,
     proxyErrorAddListener,
   };
@@ -30,6 +35,16 @@ describe('browser runtime adapters', () => {
       },
       scope: 'regular',
     }, expect.any(Function));
+  });
+
+  it('rejects settings controlled by a different extension and clears its own setting on disconnect', async () => {
+    const native = chromeAPI();
+    native.get.mockImplementationOnce((_details, done) => done({ levelOfControl: 'controlled_by_other_extensions' }));
+    const adapter = createBrowserRuntimeAdapter('chrome', native as any, {});
+    await expect(adapter.applyProxy({ scheme: 'https', host: 'proxy.example.com', port: 443 }, []))
+      .rejects.toThrow('proxy_configuration_failed');
+    await adapter.resetProxy();
+    expect(native.clear).toHaveBeenCalledWith({ scope: 'regular' }, expect.any(Function));
   });
 
   it('registers Chromium proxy failures for automatic recovery', () => {

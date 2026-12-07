@@ -45,6 +45,7 @@ function harness(initial: Partial<ProxyFailoverState> = {}) {
     showDisconnected: vi.fn(async () => undefined),
     now: vi.fn(() => 1_000_000),
     random: vi.fn(() => 0.5),
+    recordLocation: vi.fn(async () => undefined),
   };
   return { deps, runtime: createProxyFailoverRuntime(deps), state: () => state };
 }
@@ -138,6 +139,38 @@ describe('proxy failover lifecycle', () => {
     expect(deps.getScopedCredential).toHaveBeenCalledWith('fast');
     expect(deps.applyProxy).toHaveBeenCalledWith({ scheme: 'https', host: 'fast.example', port: 443 });
     expect(deps.updateProbeBypass).toHaveBeenLastCalledWith([]);
+  });
+
+  it('proposes another country without probing it until the user changes the preference', async () => {
+    const { runtime, deps, state } = harness();
+    const local = candidate('local');
+    const foreign = { ...candidate('foreign', 10), country_code: 'PT' };
+    deps.listAutomaticCandidates.mockResolvedValue([foreign, local]);
+    deps.probe.mockImplementation(async (item) => item === local ? null : 15);
+    await runtime.setSelection('automatic', '', 'DO');
+    await expect(runtime.connect(true)).resolves.toBe(false);
+    expect(deps.probe.mock.calls.map(([item]) => item.id)).toEqual(['local']);
+    expect(deps.recordLocation).not.toHaveBeenCalled();
+    expect(state()).toMatchObject({ preferredCountry: 'DO', alternativeCountry: 'PT', activeServer: null, phase: 'retrying' });
+
+    await expect(runtime.setSelection('automatic', '', 'PT', true)).resolves.toBe(true);
+    expect(state()).toMatchObject({ preferredCountry: 'PT', alternativeCountry: '', activeServer: foreign, phase: 'connected' });
+    expect(deps.recordLocation).toHaveBeenCalledOnce();
+  });
+
+  it('restores startup intent under a blocking route and records only interactive public selections', async () => {
+    const { runtime, deps, state } = harness({ preferredCountry: 'DO' });
+    await runtime.prepareStartup('connect');
+    expect(deps.applyBlockProxy).toHaveBeenCalledOnce();
+    expect(state()).toMatchObject({ enabled: true, phase: 'connecting', preferredCountry: 'DO' });
+    expect(deps.probe).not.toHaveBeenCalled();
+    await runtime.restore();
+    expect(state().phase).toBe('connected');
+    expect(deps.recordLocation).not.toHaveBeenCalled();
+
+    await runtime.prepareStartup('off');
+    expect(state()).toMatchObject({ enabled: false, phase: 'off', preferredCountry: 'DO' });
+    expect(deps.resetProxy).toHaveBeenCalledOnce();
   });
 
   it('keeps manual mode pinned even when another server is faster', async () => {

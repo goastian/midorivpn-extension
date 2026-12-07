@@ -64,6 +64,28 @@ function updateChromiumProxy(
   });
 }
 
+function checkChromiumProxy(
+  nativeChrome: NativeChromeAPI,
+  endpoint: ProxyEndpoint,
+  bypassList: string[],
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    nativeChrome.proxy.settings.get({ incognito: false }, ({ levelOfControl, value }) => {
+      const config = value as chrome.proxy.ProxyConfig;
+      const proxy = config?.rules?.singleProxy;
+      const actualBypass = new Set(config?.rules?.bypassList);
+      if (nativeChrome.runtime?.lastError || levelOfControl !== 'controlled_by_this_extension' ||
+          config?.mode !== 'fixed_servers' || proxy?.scheme !== endpoint.scheme ||
+          proxy.host !== endpoint.host || (proxy.port ?? 443) !== endpoint.port ||
+          actualBypass.size !== new Set(bypassList).size || bypassList.some((host) => !actualBypass.has(host))) {
+        reject(new Error('proxy_configuration_failed'));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
 export function createBrowserRuntimeAdapter(
   targetValue = process.env.BROWSER,
   nativeChrome: NativeChromeAPI = chrome,
@@ -87,10 +109,17 @@ export function createBrowserRuntimeAdapter(
           bypassList,
         },
       });
+      await checkChromiumProxy(nativeChrome, endpoint, bypassList);
     },
     async resetProxy() {
       if (target === 'firefox') return;
-      await updateChromiumProxy(nativeChrome, { mode: 'direct' });
+      await new Promise<void>((resolve, reject) => {
+        nativeChrome.proxy.settings.clear({ scope: 'regular' }, () => {
+          const failure = nativeChrome.runtime?.lastError;
+          if (failure) reject(new Error(failure.message || 'Unable to clear Chromium proxy settings'));
+          else resolve();
+        });
+      });
     },
     registerProxyRouting(handler, onError) {
       if (target !== 'firefox') {

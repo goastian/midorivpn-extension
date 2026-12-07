@@ -1,3 +1,4 @@
+import { countryCode, type StartupMode } from '../utils/location-preferences';
 import type { ActiveServer, ProxyServer } from '../utils/proxy-routing';
 
 export type ProxySelectionMode = 'automatic' | 'manual';
@@ -20,6 +21,7 @@ export interface ProxyFailoverState {
   selectionMode: ProxySelectionMode;
   manualServerId: string;
   preferredCountry?: string;
+  alternativeCountry?: string;
   activeServer: ProxyCandidate | null;
   phase: ProxyFailoverPhase;
   retryAttempt: number;
@@ -48,6 +50,7 @@ export interface ProxyFailoverDependencies {
   showDisconnected(): Promise<void>;
   now(): number;
   random(): number;
+  recordLocation?: (state: ProxyFailoverState) => Promise<void>;
   restoreConnected?: (state: ProxyFailoverState) => boolean;
 }
 
@@ -225,10 +228,14 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
   let controller = new AbortController();
   let mutations: Promise<unknown> = Promise.resolve();
 
-  function mutate<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T | false> {
-    const result = mutations.then<T | false>(() => signal.aborted ? false : task());
+  function enqueue<T>(task: () => Promise<T> | T): Promise<T> {
+    const result = mutations.then(task);
     mutations = result.catch(() => undefined);
     return result;
+  }
+
+  function mutate<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T | false> {
+    return enqueue<T | false>(() => signal.aborted ? false : task());
   }
 
   function replaceIntent(): AbortSignal {
@@ -244,13 +251,13 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
   }
 
   async function blockFailed(state: ProxyFailoverState): Promise<false> {
-    await dependencies.writeState({ ...state, enabled: false, phase: 'off', nextRetryAt: 0, lastError: 'proxy_block_failed' });
+    await dependencies.writeState({ ...state, enabled: false, phase: 'off', nextRetryAt: 0, lastError: 'proxy_block_failed', alternativeCountry: '' });
     await dependencies.cancelRetry().catch(() => undefined);
     await dependencies.showFailure().catch(() => undefined);
     return false;
   }
 
-  function persistFailure(state: ProxyFailoverState, message: string, signal: AbortSignal): Promise<false> {
+  function persistFailure(state: ProxyFailoverState, message: string, signal: AbortSignal, alternativeCountry = ''): Promise<false> {
     return mutate(signal, async () => {
       try {
         await block();
@@ -268,6 +275,7 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
         consecutiveFailures: 0,
         lastFailureAt: 0,
         lastError: message,
+        alternativeCountry,
       });
       await dependencies.showFailure().catch(() => undefined);
       await dependencies.scheduleRetry(nextRetryAt).catch(() => undefined);
@@ -275,8 +283,8 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
     });
   }
 
-  async function finishConnection(state: ProxyFailoverState, selected: ProxyCandidate, signal: AbortSignal): Promise<boolean> {
-    const selecting = { ...state, activeServer: selected, phase: 'connecting' as const, lastError: '' };
+  async function finishConnection(state: ProxyFailoverState, selected: ProxyCandidate, signal: AbortSignal, remember: boolean): Promise<boolean> {
+    const selecting = { ...state, activeServer: selected, phase: 'connecting' as const, lastError: '', alternativeCountry: '' };
     const prepared = await mutate(signal, async () => {
       if (state.activeServer?.id !== selected.id) dependencies.invalidateScopedCredential();
       if (state.phase === 'connected') await block();
@@ -292,20 +300,22 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
       await dependencies.updateProbeBypass([]);
       await dependencies.applyProxy({ scheme: 'https', host: selected.endpoint, port: selected.port });
       if (signal.aborted) return false;
-      await dependencies.writeState({
+      const connected: ProxyFailoverState = {
         ...selecting,
         phase: 'connected',
         retryAttempt: 0,
         nextRetryAt: 0,
         consecutiveFailures: 0,
         lastFailureAt: 0,
-      });
+      };
+      await dependencies.writeState(connected);
+      if (remember) await dependencies.recordLocation?.(connected).catch(() => undefined);
       await Promise.allSettled([dependencies.cancelRetry(), dependencies.showConnected()]);
       return true;
     }).catch(() => persistFailure(selecting, 'proxy_configuration_failed', signal));
   }
 
-  async function performRecovery(excludeServerId: string, signal: AbortSignal, restoring: boolean): Promise<boolean> {
+  async function performRecovery(excludeServerId: string, signal: AbortSignal, restoring: boolean, remember: boolean): Promise<boolean> {
     const state = await mutate(signal, async () => {
       const current = await dependencies.readState();
       if (!current.enabled) return false;
@@ -319,7 +329,7 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
         return false;
       }
       if (!(restoring && current.phase === 'connected' && current.activeServer && dependencies.restoreConnected?.(current))) {
-        await dependencies.writeState({ ...current, phase: 'connecting', lastError: '' });
+        await dependencies.writeState({ ...current, phase: 'connecting', lastError: '', alternativeCountry: '' });
       }
       return current;
     });
@@ -327,7 +337,7 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
 
     if (restoring && state.phase === 'connected' && state.activeServer) {
       if (dependencies.restoreConnected?.(state)) return true;
-      return finishConnection(state, state.activeServer, signal);
+      return finishConnection(state, state.activeServer, signal, false);
     }
 
     let candidates: ProxyCandidate[];
@@ -351,22 +361,30 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
     } catch {
       return persistFailure(state, 'proxy_configuration_failed', signal);
     }
-    if (!selected) return persistFailure(state, 'no_reachable_proxy_server', signal);
-    return finishConnection(state, selected, signal);
+    if (selected) return finishConnection(state, selected, signal, remember);
+    if (state.selectionMode === 'automatic' && state.preferredCountry) {
+      const alternative = candidates.reduce<ProxyCandidate | null>((best, candidate) => {
+        const country = countryCode(candidate.country_code);
+        return country && country !== state.preferredCountry && (!best || candidate.priority > best.priority)
+          ? candidate
+          : best;
+      }, null);
+      return persistFailure(state, 'preferred_country_unavailable', signal, countryCode(alternative?.country_code));
+    }
+    return persistFailure(state, 'no_reachable_proxy_server', signal);
   }
 
-  function recover(excludeServerId = '', restoring = false): Promise<boolean> {
+  function recover(excludeServerId = '', restoring = false, remember = false): Promise<boolean> {
     if (recovery) return recovery;
-    const attempt = performRecovery(excludeServerId, controller.signal, restoring).finally(() => {
+    const attempt = performRecovery(excludeServerId, controller.signal, restoring, remember).finally(() => {
       if (recovery === attempt) recovery = null;
     });
     recovery = attempt;
     return attempt;
   }
 
-  async function connect(): Promise<boolean> {
-    const signal = replaceIntent();
-    const prepared = await mutate(signal, async () => {
+  function prepareConnection(signal: AbortSignal): Promise<boolean> {
+    return mutate(signal, async () => {
       const state = await dependencies.readState();
       try {
         await block();
@@ -374,10 +392,20 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
         return blockFailed(state);
       }
       await dependencies.cancelRetry().catch(() => undefined);
-      await dependencies.writeState({ ...state, enabled: true, phase: 'connecting', lastError: '' });
+      await dependencies.writeState({ ...state, enabled: true, phase: 'connecting', lastError: '', alternativeCountry: '' });
       return true;
     });
-    return prepared && !signal.aborted && recover();
+  }
+
+  async function connect(remember = false): Promise<boolean> {
+    const signal = replaceIntent();
+    return await prepareConnection(signal) && !signal.aborted && recover('', false, remember);
+  }
+
+  async function prepareStartup(mode: StartupMode): Promise<void> {
+    const state = await dependencies.readState();
+    if (mode === 'off' && state.enabled) await disconnect();
+    if (mode === 'connect' && !state.enabled) await prepareConnection(replaceIntent());
   }
 
   async function disconnect(): Promise<void> {
@@ -397,6 +425,7 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
         consecutiveFailures: 0,
         lastFailureAt: 0,
         lastError: '',
+        alternativeCountry: '',
       });
       await dependencies.showDisconnected().catch(() => undefined);
     });
@@ -426,17 +455,20 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
     return exclude !== false && !signal.aborted && recover(exclude);
   }
 
-  async function setSelection(selectionMode: ProxySelectionMode, manualServerId = ''): Promise<boolean> {
+  async function setSelection(selectionMode: ProxySelectionMode, manualServerId = '', preferredCountry = '', remember = false): Promise<boolean> {
     if (selectionMode === 'manual' && !manualServerId) throw new Error('Manual server is required');
     const signal = replaceIntent();
     dependencies.invalidateScopedCredential();
     const next = await mutate(signal, async () => {
       const state = await dependencies.readState();
-      const selectionChanged = state.selectionMode !== selectionMode || state.manualServerId !== manualServerId;
+      const selectionChanged = state.selectionMode !== selectionMode || state.manualServerId !== manualServerId ||
+        (state.preferredCountry || '') !== preferredCountry;
       const updated: ProxyFailoverState = {
         ...state,
         selectionMode,
         manualServerId: selectionMode === 'manual' ? manualServerId : '',
+        preferredCountry,
+        alternativeCountry: '',
         activeServer: selectionChanged ? null : state.activeServer,
         phase: state.enabled ? 'connecting' : 'off',
         consecutiveFailures: 0,
@@ -455,8 +487,12 @@ export function createProxyFailoverRuntime(dependencies: ProxyFailoverDependenci
       return updated;
     });
     if (!next || signal.aborted) return false;
-    return !next.enabled || recover();
+    return !next.enabled || recover('', false, remember);
   }
 
-  return { connect, disconnect, noteProxyFailure, recover, restore: () => recover('', true), setSelection };
+  return {
+    connect, disconnect, noteProxyFailure, prepareStartup, recover, restore: () => recover('', true), setSelection,
+    withState: <T>(task: (state: ProxyFailoverState) => Promise<T>) =>
+      enqueue(async () => task(await dependencies.readState())),
+  };
 }

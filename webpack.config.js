@@ -228,7 +228,8 @@ const config = {
         },
         {
           from: path.join(__dirname, 'compressed-assets'),
-          to: path.join(__dirname, 'dist', 'icons')
+          to: path.join(__dirname, 'dist', 'icons'),
+          globOptions: { ignore: ['**/midori.png', '**/title.png'] }
         }
       ]
     }),

@@ -1,79 +1,77 @@
 <template>
-    <div class="home-container column justify-between">
+    <main class="home-container column justify-between">
         <div class="glow-backdrop"></div>
         <div class="hero column items-center">
             <div class="brand-badge row items-center ga-xs">
                 <img src="/icons/logo.png" class="brand-logo" alt="Midori" />
             </div>
             <div class="shield-wrapper">
-                <img src="/icons/icon128.png" class="shield-logo" width="88" height="88" alt="Midori VPN" />
+                <img src="/icons/icon128.png" class="shield-logo" width="88" height="88" alt="" />
             </div>
-            <h2 class="title">Secure &amp; Private Browsing</h2>
-            <p class="description">Sign in to use the browser proxy. Other apps require the desktop client.</p>
+            <h2 class="title">{{ t.welcome }}</h2>
+            <p class="description">{{ t.welcomeHelp }}</p>
 
-            <p v-if="authError" class="auth-error" role="alert">{{ authError }}</p>
+            <p class="auth-error" role="alert">{{ authError }}</p>
 
             <div class="features-row row ga-xs">
                 <div class="feature-chip row items-center ga-xs">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                     </svg>
-                    <span>Browser proxy</span>
+                    <span>{{ t.browserProxy }}</span>
                 </div>
                 <div class="feature-chip row items-center ga-xs">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                         <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
                     </svg>
-                    <span>Server selection</span>
+                    <span>{{ t.serverSelection }}</span>
                 </div>
                 <div class="feature-chip row items-center ga-xs">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <svg aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                         <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
                         <path d="M7 11V7a5 5 0 0 1 10 0v4" />
                     </svg>
-                    <span>Encrypted</span>
+                    <span>{{ t.encrypted }}</span>
                 </div>
             </div>
         </div>
 
         <div class="footer column items-center ga-sm">
-            <button class="primary-btn row items-center justify-center ga-sm" :disabled="loading" @click="login">
-                <svg v-if="loading" class="spinner" width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <button type="button" class="primary-btn row items-center justify-center ga-sm" :disabled="loading" @click="login">
+                <svg v-if="loading" aria-hidden="true" class="spinner" width="16" height="16" viewBox="0 0 24 24" fill="none">
                     <circle cx="12" cy="12" r="10" stroke="rgba(255,255,255,0.3)" stroke-width="3" />
                     <path d="M12 2a10 10 0 0 1 10 10" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" />
                 </svg>
-                <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <svg v-else aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
                     <polyline points="10 17 15 12 10 7" />
                     <line x1="15" y1="12" x2="3" y2="12" />
                 </svg>
-                <span v-if="!loading">Sign in to Midori VPN</span>
-                <span v-else>Connecting to Authentik…</span>
+                <span v-if="!loading">{{ t.signIn }}</span>
+                <span v-else>{{ t.signingIn }}</span>
             </button>
             <div class="powered-by row items-center ga-xs">
-                <span>Protected by</span>
+                <span>{{ t.poweredBy }}</span>
                 <strong>Astian, Inc.</strong>
             </div>
         </div>
-    </div>
+    </main>
 </template>
 
 <script>
-import Auth from '../utils/authentification.ts';
 import log from '../utils/logger';
-import { authErrorMessage } from '../i18n/popup';
+import { authErrorMessage, popupMessages } from '../i18n/popup';
 
 export default {
-    inject: ['app_name'],
-
     data() {
-        return { loading: false, authError: '' };
+        return { loading: false, authError: '', t: popupMessages };
     },
 
-    async created() {
+    created() {
         if (typeof chrome === 'undefined' || !chrome.storage?.local?.get) return;
-        const { auth_error: error } = await chrome.storage.local.get(['auth_error']);
-        this.authError = authErrorMessage(error);
+        chrome.storage.local.get(['auth_error'], (stored) => {
+            this.authError = authErrorMessage(stored?.auth_error);
+        });
     },
 
     methods: {
@@ -82,21 +80,24 @@ export default {
             this.loading = true;
             this.authError = '';
             try {
-                const auth = new Auth();
-                await auth.signIn();
+                const { default: Auth } = await import('../utils/authentification.ts');
+                await new Auth().signIn();
             } catch (error) {
                 log.error('home', 'signIn failed:', error);
+                this.authError = this.t.signInFailed;
+            } finally {
                 this.loading = false;
             }
         },
-    }
-}
+    },
+};
 </script>
 
 <style scoped>
 .home-container {
-    width: 330px;
-    height: 460px;
+    width: 100%;
+    min-height: 460px;
+    gap: .75rem;
     background: #FFFFFF;
     padding: 1.25rem 1rem 1rem;
     position: relative;
@@ -158,7 +159,9 @@ export default {
     line-height: 1.4;
 }
 
-.auth-error {
+.auth-error:empty { display: none; }
+
+.auth-error:not(:empty) {
     width: 100%;
     margin: 0;
     padding: .55rem .65rem;

@@ -1,11 +1,13 @@
-import { createBrowserRuntimeAdapter } from '../runtime/browser-adapter';
 import log from './logger';
 import { hasRequiredVpnPermissions } from './permissions';
 import {
   resolveProxyServer,
   buildBypassDomains,
+  isLocalProxyBypass,
+  type ProxyServer,
   type ActiveServer,
 } from './proxy-routing';
+import { compileDomainPolicy, type DomainPolicy } from './domain-policy';
 
 const staticBypassDomains = buildBypassDomains({
   apiUrl: process.env.API_URL || '',
@@ -27,8 +29,14 @@ export function setProbeBypassURLs(values: string[]): void {
   bypassDomains = new Set([...staticBypassDomains, ...probeBypassDomains]);
 }
 
+export function isRequiredProxyBypass(host: string): boolean {
+  const domain = host.endsWith('.') ? host.slice(0, -1) : host;
+  return bypassDomains.has(domain) || isLocalProxyBypass(domain);
+}
+
 export function currentBypassDomains(): string[] {
-  return [...bypassDomains];
+  return [...bypassDomains].flatMap((host) => host.endsWith('.') || host.startsWith('[') || /\d$/.test(host)
+    ? [host] : [host, `${host}.`]);
 }
 
 interface ExtensionStorage {
@@ -51,7 +59,9 @@ const getLocalStorage = (keys: string[]): Promise<ExtensionStorage> =>
     chrome.storage.local.get(keys, (storage) => resolve((storage || {}) as ExtensionStorage));
   });
 
-const blockProxyRequest = (): ProxyDecision => ({ type: 'https', host: '127.0.0.1', port: 1 });
+export const BLOCK_PROXY: ProxyServer = { scheme: 'https', host: '127.0.0.1', port: 1 };
+export const BLOCK_DECISION: ProxyDecision = { type: BLOCK_PROXY.scheme, host: BLOCK_PROXY.host, port: BLOCK_PROXY.port };
+const direct: ProxyDecision = { type: 'direct' };
 
 type RoutingInputs = {
   enabled: boolean;
@@ -64,17 +74,33 @@ interface RoutingDependencies {
   hasPermissions(): Promise<boolean>;
   getCredential(serverId: string): Promise<{ token: string; expiresAt: number } | null>;
   now(): number;
+  readPolicy?: () => Promise<DomainPolicy>;
 }
 
 export function createFirefoxProxyRouter(dependencies: RoutingDependencies) {
   type Snapshot = { decision: ProxyDecision; expiresAt: number };
   let snapshot: Snapshot | null = null;
   let pending: Promise<Snapshot> | null = null;
-  const blocked: Snapshot = { decision: blockProxyRequest(), expiresAt: Infinity };
+  const blocked: Snapshot = { decision: BLOCK_DECISION, expiresAt: Infinity };
+  let excluded: ReturnType<typeof compileDomainPolicy> | undefined;
+  let pendingPolicy: Promise<void> | undefined;
+
+  function applyPolicy(policy: DomainPolicy): void {
+    excluded = compileDomainPolicy(policy);
+  }
+
+  function loadPolicy(): Promise<void> {
+    if (!pendingPolicy) {
+      pendingPolicy = dependencies.readPolicy!().then((policy) => {
+        if (!excluded) applyPolicy(policy);
+      }).finally(() => { pendingPolicy = undefined; });
+    }
+    return pendingPolicy;
+  }
 
   async function build(): Promise<Snapshot> {
     const state = await dependencies.readState();
-    if (!state.enabled) return { decision: { type: 'direct' }, expiresAt: Infinity };
+    if (!state.enabled) return { decision: direct, expiresAt: Infinity };
     const proxy = resolveProxyServer(state.activeServer);
     if (state.phase !== 'connected' || !state.activeServer || !proxy || !(await dependencies.hasPermissions())) {
       return blocked;
@@ -120,8 +146,12 @@ export function createFirefoxProxyRouter(dependencies: RoutingDependencies) {
   return {
     handleProxy(details: { url: string }): ProxyDecision | Promise<ProxyDecision> {
       try {
-        if (bypassDomains.has(new URL(details.url).hostname)) return { type: 'direct' };
-        return route();
+        const host = new URL(details.url).hostname;
+        if (isRequiredProxyBypass(host)) return direct;
+        if (!excluded && dependencies.readPolicy) {
+          return loadPolicy().then(() => excluded?.(host) ? direct : route(), () => blocked.decision);
+        }
+        return excluded?.(host) ? direct : route();
       } catch {
         return blocked.decision;
       }
@@ -129,6 +159,7 @@ export function createFirefoxProxyRouter(dependencies: RoutingDependencies) {
     async getToken() {
       return (await route()).password ?? null;
     },
+    applyPolicy,
     invalidate,
     block() {
       invalidate();
@@ -148,11 +179,4 @@ export const debugProxyState = async (): Promise<Record<string, unknown>> => {
   };
   log.warn('proxy', 'debug state', report);
   return report;
-};
-
-export const applyBlockedProxy = async (): Promise<void> => {
-  await createBrowserRuntimeAdapter().applyProxy(
-    { scheme: 'https', host: '127.0.0.1', port: 1 },
-    currentBypassDomains(),
-  );
 };

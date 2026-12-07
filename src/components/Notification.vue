@@ -11,7 +11,7 @@
                     </slot>
                 </div>
                 <h3>{{ notification?.notification.title }}</h3>
-                <button class="close-btn" @click="$emit('close')">×</button>
+                <button type="button" class="close-btn" :aria-label="t.close" @click="$emit('close')">×</button>
             </div>
             <div class="content">
                 <p>{{ notification?.notification.description }}</p>
@@ -21,6 +21,7 @@
 </template>
 
 <script>
+import { popupMessages } from '../i18n/popup';
 import useNotificationStore from '../stores/useNotificationStore.js';
 
 export default {
@@ -30,7 +31,7 @@ export default {
 
     data() {
       return {
-        notification: useNotificationStore(),
+        notification: useNotificationStore(), t: popupMessages,
       }
     },
 };

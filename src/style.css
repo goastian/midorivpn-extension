@@ -24,8 +24,8 @@ html,
 body,
 #App {
   width: 330px;
-  height: 460px;
-  overflow: hidden;
+  max-width: 100%;
+  min-height: 460px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   user-select: none;
 }
@@ -61,8 +61,7 @@ body {
   #App {
     width: 100%;
     min-width: 0;
-    height: 100vh;
-    height: 100dvh;
+    min-height: 100dvh;
   }
 }
 
@@ -107,23 +106,91 @@ textarea {
   gap: 1rem;
 }
 
-/* Side panels use the same application/authentication, not a second popup.
-   Preserve popup dimensions while allowing panel resizing and vertical scroll. */
+
 html[data-surface="panel"],
 html[data-surface="panel"] body,
 html[data-surface="panel"] #App {
   width: 100%;
-  min-width: 0;
-  height: auto;
   min-height: 100dvh;
-  overflow-x: hidden;
-  overflow-y: auto;
 }
 
-html[data-surface="panel"] .containerApp,
-html[data-surface="panel"] .home-container,
-html[data-surface="panel"] .main-container {
+html[data-surface="panel"] .containerApp {
+  width: 100%;
+}
+
+:focus-visible {
+  outline: 2px solid #0369a1;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+.field {
+  display: grid;
+  gap: .2rem;
+  margin: .35rem 0;
+}
+
+.field input, .field select {
   width: 100%;
   min-width: 0;
-  height: max(460px, 100dvh);
+  min-height: 2.1rem;
+  padding: .25rem .4rem;
+  border: 1px solid #94a3b8;
+  border-radius: .4rem;
+  color: inherit;
+  background: white;
+  user-select: text;
 }
+
+.option-label {
+  display: flex;
+  align-items: baseline;
+  gap: .4rem;
+  margin: .2rem 0;
+}
+
+.secondary {
+  min-height: 1.85rem;
+  padding: .2rem .45rem;
+  color: #075985;
+  font-weight: 600;
+  border: 1px solid #cbd5e1;
+  border-radius: .4rem;
+  background: #f8fafc;
+}
+
+button:not(:disabled):not([aria-disabled="true"]) { cursor: pointer; }
+
+button:disabled, button[aria-disabled="true"] { opacity: .7; }
+
+.muted { color: #475569; }
+.error { color: #991b1b; }
+.error:not(:empty) { margin: .25rem 0; }
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.text-action {
+  min-height: 24px;
+  padding: .1rem .25rem;
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: #075985;
+  font-weight: 650;
+}
+
+.text-action:hover { background: #f0f9ff; }

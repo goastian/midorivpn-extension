@@ -1,179 +1,150 @@
 <template>
-    <div ref="root" class="selector">
-        <!-- Trigger button -->
+    <div ref="root" class="selector" @keydown.esc.stop="closePicker(true)">
         <button
+            ref="trigger"
             type="button"
             class="selector-btn"
             :class="{ 'is-open': open }"
             :aria-expanded="open"
-            @click="toggleDropdown"
+            aria-controls="location-picker"
+            :aria-label="`${t.chooseLocation} · ${effectiveName ? t.effective : t.preference} · ${effectiveName || preferredName}`"
+            @click="togglePicker"
         >
-            <div class="server-flag-box">
-                <span class="flag-icon">{{ selected ? getCountryFlag(selected.country_code) : '🌐' }}</span>
-            </div>
-            <div class="selector-info">
-                <span class="selector-label">{{ selected ? selected.label : (showTriggerLoading ? 'Loading locations…' : 'Select a server…') }}</span>
-            </div>
-            <svg v-if="showTriggerLoading" class="spinner trigger-spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" stroke="#cbd5e1" stroke-width="2.5" />
-                <path d="M12 2a10 10 0 0 1 10 10" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" />
-            </svg>
-            <!-- Lucide chevron-down (MIT) -->
-            <svg v-else class="chevron" :class="{ open }" width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <span class="server-flag-box" aria-hidden="true">
+                <span v-if="flag" class="flag-icon">{{ flag }}</span>
+                <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.7">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z" />
+                </svg>
+            </span>
+            <span class="selector-info">
+                <span class="selector-label">{{ effectiveName || preferredName }}</span>
+                <small v-if="effectiveName && selectionLabel" class="selection-hint">{{ selectionLabel }}</small>
+            </span>
+            <svg class="chevron" :class="{ open }" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
         </button>
 
-        <!-- Dropdown panel -->
-        <div v-if="open" class="selector-menu">
-            <button type="button" class="selector-refresh" :disabled="isLoading" @click="vpn.loadServers(true)">
-                Refresh servers
-            </button>
-            <div role="listbox" aria-label="VPN servers">
-                <div v-if="isLoading" class="selector-loading row items-center justify-center ga-sm">
-                    <svg class="spinner" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                        <circle cx="12" cy="12" r="10" stroke="#cbd5e1" stroke-width="2.5" />
-                        <path d="M12 2a10 10 0 0 1 10 10" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" />
-                    </svg>
-                    <span>Fetching server network…</span>
-                </div>
-                <template v-else>
-                    <button
-                        v-for="opt in allOptions"
-                        :key="opt.id"
-                        type="button"
-                        class="selector-item row items-center justify-between"
-                        :class="{ active: selectedId === opt.id }"
-                        role="option"
-                        :aria-selected="selectedId === opt.id"
-                        @click="pick(opt)"
-                    >
-                        <div class="row items-center ga-sm item-content">
-                            <span class="item-flag">{{ getCountryFlag(opt.country_code) }}</span>
-                            <div class="item-main column">
-                                <span class="item-label">{{ opt.label }}</span>
-                            </div>
-                        </div>
-                        <svg v-if="selectedId === opt.id" class="item-check" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                            <path d="M20 6 9 17l-5-5" stroke="#0EA5E9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
-                    </button>
-                </template>
-
-                <div v-if="!isLoading && !vpn.servers.length" class="selector-empty">
-                    {{ emptyMessage }}
-                </div>
-            </div>
+        <div v-show="open" id="location-picker" class="selector-menu">
+            <LocationPicker v-if="open" :selected-key="selectedKey" :busy="busy" @pick="pick" />
         </div>
+        <span class="visually-hidden" role="status">{{ effectiveName && `${t.effective} · ${effectiveName}` }}</span>
+
+        <div v-if="vpn.failoverError === 'preferred_country_unavailable'" class="location-warning">
+            <p role="status">{{ t.countryUnavailable }} {{ regionName(vpn.preferredCountry) }}.</p>
+            <button
+                v-if="vpn.alternativeCountry"
+                type="button"
+                class="text-action"
+                :aria-disabled="busy"
+                @click="pick({ country: vpn.alternativeCountry })"
+            >
+                {{ t.countrySuggestion }} {{ regionName(vpn.alternativeCountry) }}
+            </button>
+        </div>
+        <p class="error" role="alert">{{ error }}</p>
     </div>
 </template>
 
 <script>
-import useVpnStore from '../stores/useVpnStore.js';
-import badge from '../utils/badge';
-import log from '../utils/logger';
-
-function countryCodeToFlag(countryCode) {
-    if (!countryCode || countryCode.length !== 2) return '🌐';
-    const codePoints = countryCode
-        .toUpperCase()
-        .split('')
-        .map(char => 127397 + char.charCodeAt(0));
-    return String.fromCodePoint(...codePoints);
-}
+import { defineAsyncComponent } from 'vue';
+import useVpnStore from '../stores/useVpnStore';
+import { countryCode } from '../utils/location-preferences';
+import { regionName, popupMessages } from '../i18n/popup';
 
 export default {
+    components: { LocationPicker: defineAsyncComponent(() => import('./LocationPicker.vue')) },
+
     data() {
         return {
-            vpn: useVpnStore(),
-            open: false,
+            vpn: useVpnStore(), t: popupMessages, open: false, busy: false, error: '',
         };
     },
 
     computed: {
-        selectedId() {
-            return this.vpn.selectionMode === 'automatic' ? '__automatic__' : this.vpn.manualServerId;
+        selectedKey() {
+            if (this.vpn.selectionMode === 'manual') return `server:${this.vpn.manualServerId}`;
+            return this.vpn.preferredCountry ? `country:${this.vpn.preferredCountry}` : '';
         },
 
-        allOptions() {
-            return [{
-                id: '__automatic__',
-                label: this.vpn.active?.name ? `Automatic · ${this.vpn.active.name}` : 'Automatic server',
-                country_code: '',
-                _ref: null,
-            }, ...this.vpn.servers.map(s => ({
-                id: s.id,
-                label: s.name || s.country_code || 'Global Server',
-                country_code: s.country_code || (s.name && s.name.length === 2 ? s.name : ''),
-                _ref: s,
-            }))];
-        },
-
-        selected() {
-            return this.allOptions.find(o => o.id === this.selectedId) ?? null;
-        },
-
-        isLoading() {
-            return this.vpn.serversLoading;
-        },
-
-        showTriggerLoading() {
-            return this.vpn.serversLoading && !this.selected;
-        },
-
-        emptyMessage() {
-            const m = this.vpn.serversMeta;
-            if (m?.source === 'error') {
-                return `Could not load servers: ${m.error || 'network error'}`;
+        preferredName() {
+            if (this.vpn.selectionMode === 'automatic') {
+                return regionName(this.vpn.preferredCountry) || this.t.anyCountry;
             }
-            if ((m?.total || 0) > 0 && (m?.eligibleProxy || 0) === 0) {
-                return 'No proxy-enabled servers available.';
-            }
-            return 'No servers available';
+            const server = this.vpn.servers.find(({ id }) => id === this.vpn.manualServerId);
+            return server?.name || (this.vpn.active?.id === this.vpn.manualServerId && this.vpn.active.name) ||
+                this.t.unavailable;
+        },
+
+        flag() {
+            const code = this.effectiveName ? this.vpn.active?.country_code : this.vpn.preferredCountry;
+            const country = countryCode(code);
+            if (!country) return '';
+            return String.fromCodePoint(...Array.from(country, (letter) => letter.charCodeAt(0) + 127397));
+        },
+
+        selectionLabel() {
+            if (this.vpn.selectionMode === 'manual') return '';
+            return this.vpn.preferredCountry ? this.t.automatic : this.t.anyCountry;
+        },
+
+        effectiveName() {
+            if (this.vpn.failoverPhase !== 'connected' || !this.vpn.active) return '';
+            const { country_code, name } = this.vpn.active;
+            const country = regionName(country_code);
+            return country && country !== name ? [country, name].filter(Boolean).join(' · ') : (name || country || this.t.unavailable);
         },
     },
 
     mounted() {
-        this._clickOutside = (e) => {
-            if (!this.$refs.root?.contains(e.target)) this.open = false;
-        };
-        document.addEventListener('click', this._clickOutside, true);
+        document.addEventListener('pointerdown', this.closeOutside);
     },
 
     beforeUnmount() {
-        document.removeEventListener('click', this._clickOutside, true);
+        document.removeEventListener('pointerdown', this.closeOutside);
     },
 
     methods: {
-        getCountryFlag(code) {
-            return countryCodeToFlag(code);
-        },
+        regionName,
 
-        async toggleDropdown() {
+        togglePicker() {
             if (this.open) {
-                this.open = false;
-                log.diag('selector', 'dropdown:close');
+                this.closePicker(true);
                 return;
             }
             this.open = true;
-            await this.vpn.loadServers();
+            void this.vpn.loadServers();
         },
 
-        async pick(opt) {
-            log.diag('selector', 'pick', {
-                id: opt?.id || null,
-                label: opt?.label || null,
-            });
+        closeOutside(event) {
+            if (!this.$refs.root.contains(event.target)) this.closePicker();
+        },
+
+        closePicker(restoreFocus = false) {
+            if (!this.open) return;
+            this.open = false;
+            if (restoreFocus) this.$refs.trigger.focus();
+        },
+
+        async pick(location) {
+            if (this.busy) return;
+            if (location.key === this.selectedKey) {
+                this.closePicker(true);
+                return;
+            }
+            this.busy = true;
+            this.error = '';
+            this.closePicker(true);
             try {
-                if (opt.id === '__automatic__') {
-                    await this.vpn.setAutomatic();
-                } else {
-                    await this.vpn.setActive(opt._ref);
-                }
-                badge();
-                this.open = false;
-            } catch (error) {
-                log.error('selector', 'Unable to persist server selection:', error);
+                await this.vpn.selectLocation(location.serverId
+                    ? { selectionMode: 'manual', serverId: location.serverId }
+                    : { preferredCountry: location.country });
+                if (location.key === undefined) this.$refs.trigger?.focus();
+            } catch {
+                this.error = this.t.saveError;
+            } finally {
+                this.busy = false;
             }
         },
     },
@@ -184,7 +155,6 @@ export default {
 .selector {
     position: relative;
     width: 100%;
-    z-index: 90;
 }
 
 .selector-btn {
@@ -277,100 +247,21 @@ export default {
     z-index: 150;
 }
 
-.selector-refresh {
-    position: sticky;
-    top: 0;
-    width: 100%;
-    padding: .35rem .6rem;
-    background: #F8FAFC;
-    color: #075985;
-    border: 0;
-    border-radius: .4rem;
-    text-align: left;
-    cursor: pointer;
+
+.selection-hint {
+    color: #475569;
+    font-size: .7rem;
+    overflow-wrap: anywhere;
 }
 
-.selector-refresh:disabled {
-    opacity: .6;
-    cursor: default;
+.location-warning { margin-top: .35rem; font-size: .75rem; color: #854d0e; }
+
+@media (min-height: 540px) {
+    .selector-menu { max-height: 12rem; }
 }
 
-.selector-item {
-    width: 100%;
-    border: 0;
-    border-radius: .5rem;
-    background: transparent;
-    padding: .5rem .6rem;
-    cursor: pointer;
-    transition: background-color .15s ease;
-    text-align: left;
-}
-
-.item-content {
-    min-width: 0;
-    flex: 1;
-}
-
-.item-flag {
-    font-size: 1.1rem;
-    flex-shrink: 0;
-}
-
-.selector-item:hover {
-    background-color: #F8FAFC;
-}
-
-.selector-item.active {
-    background-color: #F0F9FF;
-}
-
-.item-main {
-    min-width: 0;
-    gap: .08rem;
-    flex: 1;
-}
-
-.item-label {
-    font-size: .84rem;
-    color: #1E293B;
-    font-weight: 500;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.selector-item.active .item-label {
-    color: #0284C7;
-    font-weight: 600;
-}
-
-.item-check {
-    flex-shrink: 0;
-    margin-left: .5rem;
-}
-
-.selector-empty {
-    color: #94A3B8;
-    font-size: .78rem;
-    cursor: default;
-    text-align: center;
-    padding: .85rem .5rem;
-}
-
-.selector-loading {
-    padding: .85rem .5rem;
-    color: #64748B;
-    font-size: .78rem;
-}
-
-.spinner {
-    @media (prefers-reduced-motion: no-preference) {
-        animation: spin .75s linear infinite;
-    }
-    flex-shrink: 0;
-}
-
-@keyframes spin {
-    to { transform: rotate(360deg); }
+@media (max-width: 230px), (max-height: 375px) {
+    .selector-menu { position: static; margin-top: .25rem; max-height: 16rem; }
+    .selector-label { white-space: normal; overflow-wrap: anywhere; }
 }
 </style>

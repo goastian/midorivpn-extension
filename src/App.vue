@@ -1,7 +1,7 @@
 <template>
-    <div class="containerApp" :class="{ 'is-hidden': !visible }">
-        <Home v-if="!isLoggedIn" />
-        <Main v-else :key="sessionRevision" />
+    <div class="containerApp" :class="{ 'is-hidden': !visible }" :aria-busy="isLoggedIn === null">
+        <Home v-if="isLoggedIn === false" />
+        <Main v-else-if="isLoggedIn" :key="sessionRevision" />
         <Notification
             @close="removeNotification"
         />
@@ -12,14 +12,16 @@
 import useNotificationStore from "./stores/useNotificationStore.js";
 import useVpnStore from './stores/useVpnStore';
 import { sendBackgroundMessage } from './utils/background-message.js';
-import Home from './pages/Home.vue';
+import { defineAsyncComponent } from 'vue';
 import Main from './pages/Main.vue';
 import Notification from './components/Notification.vue';
+import { DOMAIN_POLICY_KEY } from './utils/domain-policy';
+import { LOCATION_PREFERENCES_KEY } from './utils/location-preferences';
 import log from './utils/logger';
 export default {
 
   components: {
-    Home,
+    Home: defineAsyncComponent(() => import('./pages/Home.vue')),
     Main,
     Notification,
   },
@@ -31,7 +33,7 @@ export default {
   },
   data() {
     return {
-      isLoggedIn: false,
+      isLoggedIn: null,
       visible: !document.hidden,
       sessionRevision: 0,
       vpn: useVpnStore(),
@@ -47,11 +49,13 @@ export default {
         if (changes.midori_proxy_failover_v1?.newValue) {
           this.vpn.applyFailoverStatus(changes.midori_proxy_failover_v1.newValue);
         }
+        if (changes[DOMAIN_POLICY_KEY]) this.vpn.applyPolicy(changes[DOMAIN_POLICY_KEY].newValue);
+        if (changes[LOCATION_PREFERENCES_KEY]) this.vpn.applyPreferences(changes[LOCATION_PREFERENCES_KEY].newValue);
         const session = changes.midori_auth_session_v1;
         if (session && session.oldValue !== session.newValue) {
           this.sessionRevision += 1;
           this.vpn.clearCatalog();
-          this.isLoggedIn = false;
+          this.isLoggedIn = null;
         }
         if (session || changes.access_token_enc || changes.refresh_token_enc || changes.token_expires_at) {
           void this.checkAuth();
@@ -79,7 +83,7 @@ export default {
       const request = sendBackgroundMessage({ type: 'getViewSession' });
       this._authRequest = request;
       try {
-        const { signedIn, status } = await request;
+        const { signedIn, status, preferences, policy } = await request;
         if (this._authRequest !== request) return;
         const loadCatalog = signedIn && !this.isLoggedIn;
         this.isLoggedIn = signedIn;
@@ -88,7 +92,9 @@ export default {
           return;
         }
         this.vpn.applyFailoverStatus(status);
-        if (loadCatalog) await this.vpn.loadServers();
+        this.vpn.applyPreferences(preferences);
+        this.vpn.applyPolicy(policy);
+        if (loadCatalog && this.vpn.selectionMode === 'manual' && !this.vpn.active) await this.vpn.loadServers();
       } catch (err) {
         if (this._authRequest !== request) return;
         log.error('app', 'auth check error:', err);
@@ -109,8 +115,8 @@ export default {
 .containerApp {
   position: relative;
   width: 330px;
-  height: 460px;
-  overflow: hidden;
+  max-width: 100%;
+  min-height: 100%;
 }
 
 @media screen and (min-width: 360px) and (pointer: coarse) {

@@ -1,4 +1,5 @@
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('../utils/authentification.ts', () => ({
@@ -17,16 +18,16 @@ describe('popup entry views', () => {
     })
 
     expect(wrapper.get('button').text()).toContain('Sign in to Midori VPN')
-    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toBe('')
   })
 
   it('renders the authenticated server and connection controls', async () => {
     const wrapper = shallowMount(Main, {
-      global: { provide: { app_name: 'MidoriVPN' } },
+      global: { plugins: [createPinia()], provide: { app_name: 'MidoriVPN' } },
     })
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Virtual Location')
+    expect(wrapper.findComponent({ name: 'VSelect' }).exists()).toBe(true)
     expect(wrapper.text()).toContain('Midori VPN Desktop')
   })
 })
@@ -34,7 +35,6 @@ describe('popup entry views', () => {
 describe('popup and panel session updates', () => {
   it('refreshes the view on session changes without asking for session or catalog on visual state events', async () => {
     const { default: App } = await import('../App.vue')
-    const { createPinia } = await import('pinia')
     let onChanged!: (changes: Record<string, unknown>, area: string) => void
     const reply = vi.fn((message: { type: string }, callback: (result: unknown) => void) => {
       const data = message.type === 'getViewSession'
@@ -54,15 +54,15 @@ describe('popup and panel session updates', () => {
     const wrapper = shallowMount(App, { global: { plugins: [createPinia()] } })
     try {
       await flushPromises()
-      expect(reply.mock.calls.map(([message]) => message.type)).toEqual(['getViewSession', 'loadServers'])
+      expect(reply.mock.calls.map(([message]) => message.type)).toEqual(['getViewSession'])
       onChanged({ store: { newValue: { state: true } }, server: { newValue: { active: null } } }, 'local')
       onChanged({ midori_proxy_failover_v1: { newValue: { enabled: true, phase: 'retrying' } } }, 'local')
       await flushPromises()
-      expect(reply).toHaveBeenCalledTimes(2)
+      expect(reply).toHaveBeenCalledTimes(1)
       onChanged({ midori_auth_session_v1: { oldValue: 'old', newValue: 'new' } }, 'local')
       await flushPromises()
       expect(reply.mock.calls.map(([message]) => message.type))
-        .toEqual(['getViewSession', 'loadServers', 'getViewSession', 'loadServers'])
+        .toEqual(['getViewSession', 'getViewSession'])
 
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
       document.dispatchEvent(new Event('visibilitychange'))

@@ -1,25 +1,21 @@
 <template>
     <div class="container-control">
-        <div v-if="vpn.enabled" class="status-pill active row items-center ga-xs">
-            <span class="pulse-dot active"></span>
-            <span class="status-text">{{ phase === 'connected' ? 'Connected' : 'Reconnecting' }}</span>
-        </div>
-        <div v-else class="status-pill row items-center ga-xs">
-            <span class="pulse-dot"></span>
-            <span class="status-text">Disconnected</span>
+        <div class="status-pill row items-center ga-xs" :class="{ active: vpn.failoverPhase === 'connected' }" role="status">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span>{{ status }}</span>
         </div>
 
-        <div class="control-wrapper" :class="{ 'connected': vpn.enabled }">
-            <div v-if="vpn.enabled" class="pulse-ring"></div>
+        <div class="control-wrapper">
             <div class="control-socket">
                 <button
+                    type="button"
                     class="btn-control row items-center justify-center"
-                    :class="{ 'active': vpn.enabled, 'connecting': connecting }"
-                    :disabled="connecting && !vpn.enabled"
-                    :aria-label="vpn.enabled ? 'Disconnect' : 'Connect'"
+                    :class="{ active: vpn.enabled }"
+                    :aria-disabled="connecting && !vpn.enabled"
+                    :aria-label="vpn.enabled ? t.disconnect : t.connect"
                     @click="enableproxy"
                 >
-                    <svg v-if="connecting" class="spinner" width="36" height="36" viewBox="0 0 24 24" fill="none">
+                    <svg v-if="connecting" class="spinner" aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none">
                         <circle cx="12" cy="12" r="10" stroke="rgba(255,255,255,0.3)" stroke-width="2.5" />
                         <path d="M12 2a10 10 0 0 1 10 10" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
                     </svg>
@@ -32,28 +28,27 @@
             </div>
         </div>
 
-        <p v-if="permissionError" class="permission-error" role="alert">{{ permissionError }}</p>
+        <p class="permission-error" role="alert">{{ error }}</p>
     </div>
 </template>
 
 <script>
 import useVpnStore from '../stores/useVpnStore';
-import { sendBackgroundMessage } from '../utils/background-message.js';
+import { sendBackgroundMessage } from '../utils/background-message';
 import { hasRequiredVpnPermissions } from '../utils/permissions';
+import { popupMessages } from '../i18n/popup';
 
 export default {
     data() {
-        return {
-            vpn: useVpnStore(),
-            permissionError: '',
-            connecting: false,
-            intent: 0,
-        }
+        return { vpn: useVpnStore(), t: popupMessages, error: '', connecting: false, intent: 0 };
     },
 
     computed: {
-        phase() {
-            return this.vpn.failoverPhase;
+        status() {
+            if (this.vpn.failoverPhase === 'connected') return this.t.unverified;
+            if (this.vpn.failoverPhase === 'retrying') return this.t.retrying;
+            if (this.connecting || this.vpn.failoverPhase === 'connecting') return this.t.connecting;
+            return this.vpn.failoverError ? this.t.interrupted : this.t.disconnected;
         },
     },
 
@@ -62,48 +57,39 @@ export default {
             if (this.connecting && !this.vpn.enabled) return;
             const intent = ++this.intent;
             const disconnecting = this.vpn.enabled;
-            this.permissionError = '';
+            this.error = '';
             this.connecting = true;
             try {
                 if (!disconnecting && !(await hasRequiredVpnPermissions())) {
-                    this.permissionError = 'Allow MidoriVPN access to all sites in your browser’s extension settings.';
+                    this.error = this.t.permissions;
                     return;
                 }
-                const status = await sendBackgroundMessage({ type: disconnecting ? 'disconnectProxy' : 'connectProxy' });
-                if (this.intent !== intent) return;
-                this.vpn.applyFailoverStatus(status);
-                if (!disconnecting && status.phase === 'retrying') {
-                    this.permissionError = 'No reachable proxy server. Retrying securely.';
-                }
-            } catch (err) {
-                if (this.intent === intent) this.permissionError = err?.message || 'Connection error';
+                const status = await sendBackgroundMessage({
+                    type: disconnecting ? 'disconnectProxy' : 'connectProxy',
+                    privateWindow: this.vpn.privateWindow,
+                });
+                if (this.intent === intent) this.vpn.applyFailoverStatus(status);
+            } catch {
+                if (this.intent === intent) this.error = this.t.connectionError;
             } finally {
                 if (this.intent === intent) this.connecting = false;
             }
         },
     },
-
-}
+};
 </script>
 
 <style scoped>
 .container-control {
-    position: absolute;
-    bottom: -46px;
-    left: 0;
-    right: 0;
-    margin: auto;
     display: flex;
     flex-direction: column;
     align-items: center;
+    gap: .25rem;
 }
 
 .status-pill {
-    position: absolute;
-    left: 50%;
-    transform: translateX(-50%);
-    top: -26px;
-    white-space: nowrap;
+    max-width: 100%;
+    text-align: center;
     background: #FFFFFF;
     color: #64748B;
     border: 1px solid #E2E8F0;
@@ -132,41 +118,15 @@ export default {
     display: inline-block;
 }
 
-.pulse-dot.active {
+.status-pill.active .pulse-dot {
     background-color: #10B981;
     box-shadow: 0 0 8px #10B981;
 }
 
 .control-wrapper {
     position: relative;
-    width: 128px;
-    height: 128px;
-}
-
-.pulse-ring {
-    position: absolute;
-    inset: -6px;
-    border-radius: 50%;
-    border: 2px solid rgba(16, 185, 129, 0.45);
-    @media (prefers-reduced-motion: no-preference) {
-        animation: ring-pulse 2s cubic-bezier(0.215, 0.61, 0.355, 1) 2 both;
-    }
-    pointer-events: none;
-}
-
-@keyframes ring-pulse {
-    0% {
-        transform: scale(0.95);
-        opacity: 0.8;
-    }
-    50% {
-        transform: scale(1.08);
-        opacity: 0.2;
-    }
-    100% {
-        transform: scale(1.18);
-        opacity: 0;
-    }
+    width: min(128px, 100%);
+    aspect-ratio: 1;
 }
 
 .control-socket {
@@ -230,10 +190,12 @@ export default {
     to { transform: rotate(360deg); }
 }
 
-.permission-error {
-    position: absolute;
-    top: 140px;
-    width: min(240px, 90vw);
+.permission-error:empty {
+    display: none;
+}
+
+.permission-error:not(:empty) {
+    width: min(240px, 100%);
     margin: 0;
     color: #E11D48;
     background: #FFF1F2;

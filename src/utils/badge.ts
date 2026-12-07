@@ -3,6 +3,8 @@ interface StoredBadgeState {
     server?: { active?: { country_code?: string } };
 }
 
+const getBadgeAction = () => chrome.action ?? chrome.browserAction;
+
 function badge(): void {
     chrome.storage.local.get(['store'], (rawStorage) => {
         const storage = rawStorage as StoredBadgeState;
@@ -15,19 +17,27 @@ function badge(): void {
 }
 
 export const enableBadge = async (): Promise<void> => {
+    const action = getBadgeAction();
     chrome.storage.local.get(['server'], (rawStorage) => {
         const storage = rawStorage as StoredBadgeState;
         if (storage.server?.active) {
-            void chrome.action.setBadgeText({
+            void action.setBadgeText({
                 text: storage.server.active.country_code || 'ON',
             });
         }
     });
-    await chrome.action.setBadgeBackgroundColor({ color: 'green' });
+    await action.setBadgeBackgroundColor({ color: 'green' });
 };
 
 export const disableBadge = (): void => {
-    void chrome.action.setBadgeText({ text: '' });
+    void getBadgeAction().setBadgeText({ text: '' });
+};
+
+export const showFailureBadge = async (): Promise<void> => {
+    const action = getBadgeAction();
+    if (!action) return;
+    await action.setBadgeText({ text: '!' });
+    await action.setBadgeBackgroundColor({ color: '#E67B7B' });
 };
 
 export default badge;

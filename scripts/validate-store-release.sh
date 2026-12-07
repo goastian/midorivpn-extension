@@ -43,7 +43,7 @@ for artifact in "${firefox_zip}" "${chrome_zip}"; do
     echo "error: Node.js process reference found in ${artifact}" >&2
     exit 1
   }
-  extension_csp="$(unzip -p "${artifact}" manifest.json | jq -r '.content_security_policy.extension_pages // ""')"
+  extension_csp="$(unzip -p "${artifact}" manifest.json | jq -r '.content_security_policy | if type == "string" then . else .extension_pages // "" end')"
   [[ -n "${extension_csp}" ]] || {
     echo "error: extension CSP is missing from ${artifact}" >&2
     exit 1
@@ -60,6 +60,14 @@ done
 }
 [[ "$(unzip -p "${firefox_zip}" manifest.json | jq -r '.background.service_worker // empty')" == "" ]] || {
   echo "error: Firefox package contains a Chromium service worker declaration" >&2
+  exit 1
+}
+unzip -p "${firefox_zip}" manifest.json | jq -e '
+  .manifest_version == 2 and
+  (.permissions | index("<all_urls>") != null) and
+  .host_permissions == null and .optional_host_permissions == null
+' >/dev/null || {
+  echo "error: Firefox must declare all-sites access as a required Manifest V2 permission" >&2
   exit 1
 }
 [[ "$(unzip -p "${chrome_zip}" manifest.json | jq -r '.background.service_worker')" == "background.js" ]] || {

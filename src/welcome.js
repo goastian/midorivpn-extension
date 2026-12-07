@@ -1,10 +1,8 @@
 // welcome.js — runs inside the welcome/onboarding page.
-// Requests <all_urls> host permission with a user gesture so that
-// browsers (especially Firefox MV3) show the proper "Always Allow" dialog
-// instead of the per-site "Only When Clicked" default.
+// Checks that the required install-time permissions are still granted.
 // Supports ES / EN via the language switcher buttons.
 
-import { hasRequiredVpnPermissions, requestRequiredVpnPermissions } from './utils/permissions';
+import { hasRequiredVpnPermissions } from './utils/permissions';
 import { getLatestDownloadUrl } from './utils/download.js';
 import { detectDesktopEnvironment } from './utils/platform.js';
 import { WELCOME_MESSAGES, resolveWelcomeLocale } from './i18n/welcome';
@@ -105,9 +103,7 @@ import { WELCOME_MESSAGES, resolveWelcomeLocale } from './i18n/welcome';
         btnGrant.disabled = true;
         hideStatuses();
 
-        const granted = await requestRequiredVpnPermissions();
-        const confirmed = granted || await hasRequiredVpnPermissions();
-        if (confirmed) {
+        if (await hasRequiredVpnPermissions()) {
             showSuccess();
         } else {
             btnGrant.disabled = false;

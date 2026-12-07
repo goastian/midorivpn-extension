@@ -1,5 +1,5 @@
 import browser from 'webextension-polyfill';
-import badge, { disableBadge, enableBadge } from '../utils/badge';
+import badge, { disableBadge, enableBadge, showFailureBadge } from '../utils/badge';
 import {
   handleProxy,
   debugProxyState,
@@ -99,12 +99,6 @@ function readLocalStore(): Promise<{ state?: boolean }> {
 async function persistVpnDisabled(): Promise<void> {
   const store = await readLocalStore();
   if (store.state) await chrome.storage.local.set({ store: { ...store, state: false } });
-}
-
-async function showFailureBadge(): Promise<void> {
-  if (!chrome.action?.setBadgeText) return;
-  await chrome.action.setBadgeText({ text: '!' });
-  await chrome.action.setBadgeBackgroundColor({ color: '#E67B7B' });
 }
 
 type StoredProxySelection = {

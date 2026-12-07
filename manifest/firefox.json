@@ -1,7 +1,9 @@
 {
+  "manifest_version": 2,
   "sidebar_action": { "default_title": "MidoriVPN", "default_panel": "panel.html" },
   "background": {
     "scripts": ["background.js"],
+    "persistent": false,
     "type": "module"
   },
   "icons": {
@@ -11,7 +13,7 @@
     "64": "icons/icon64.png",
     "128": "icons/icon128.png"
   },
-  "action": {
+  "browser_action": {
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",

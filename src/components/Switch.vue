@@ -32,13 +32,13 @@
             </div>
         </div>
 
-        <p v-if="permissionError" class="permission-error">{{ permissionError }}</p>
+        <p v-if="permissionError" class="permission-error" role="alert">{{ permissionError }}</p>
     </div>
 </template>
 
 <script>
 import useStore from '../stores/useStore';
-import { requestRequiredVpnPermissions } from '../utils/permissions';
+import { hasRequiredVpnPermissions } from '../utils/permissions';
 
 function sendBackgroundMessage(type) {
     return new Promise((resolve, reject) => {
@@ -95,9 +95,8 @@ export default {
             this.connecting = true;
             try {
                 if (!this.storage.state) {
-                    const granted = await requestRequiredVpnPermissions();
-                    if (!granted) {
-                        this.permissionError = 'Missing browser permissions';
+                    if (!(await hasRequiredVpnPermissions())) {
+                        this.permissionError = 'Allow MidoriVPN access to all sites in your browser’s extension settings.';
                         return;
                     }
                     const status = await sendBackgroundMessage('connectProxy');

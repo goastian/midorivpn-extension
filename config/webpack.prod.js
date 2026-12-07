@@ -79,10 +79,16 @@ webpack(config, (err, stats) => {
     if (targetBrowser === 'firefox' && background.service_worker) {
         throw new Error('Firefox package must not contain background.service_worker');
     }
+    if (targetBrowser === 'firefox' && (manifest.manifest_version !== 2 ||
+        !manifest.permissions?.includes('<all_urls>') || manifest.host_permissions)) {
+        throw new Error('Firefox must declare all-sites access as a required Manifest V2 permission');
+    }
     if (targetBrowser === 'chrome' && (background.scripts || manifest.browser_specific_settings)) {
         throw new Error('Chrome package contains Firefox-only manifest fields');
     }
-    const extensionCsp = manifest.content_security_policy?.extension_pages || '';
+    const csp = manifest.content_security_policy;
+    const extensionCsp = typeof csp === 'string' ? csp : csp?.extension_pages;
+    if (!extensionCsp) throw new Error('Production extension CSP is missing');
     if (/localhost|127\.0\.0\.1|\bws:|\bhttp:/.test(extensionCsp)) {
         throw new Error('Production extension CSP contains development origins');
     }

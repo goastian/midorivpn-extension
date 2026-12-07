@@ -82,13 +82,6 @@ function manifestMerge(fileMain, fileBrowser) {
     manifest.background.scripts = Array.from(new Set(manifest.background.scripts));
   }
 
-  if (browser === 'firefox') {
-    delete manifest.background?.service_worker;
-  } else {
-    delete manifest.background?.scripts;
-    delete manifest.browser_specific_settings;
-  }
-
   // All MidoriVPN permissions are required at install time. Promote anything
   // that may still live under optional_* into the required sets so the browser
   // prompts the user up front instead of running with a half-broken background
@@ -101,17 +94,32 @@ function manifestMerge(fileMain, fileBrowser) {
     delete manifest.optional_permissions;
   }
 
-  manifest.host_permissions = Array.from(new Set([
+  const hostPermissions = Array.from(new Set([
     ...(manifest.host_permissions || []),
     ...(manifest.optional_host_permissions || []),
     '<all_urls>',
   ]));
   delete manifest.optional_host_permissions;
 
-  manifest.content_security_policy = {
-    ...(manifest.content_security_policy || {}),
-    extension_pages: buildExtensionPagesCsp(),
-  };
+  const extensionCsp = buildExtensionPagesCsp();
+  if (browser === 'firefox') {
+    delete manifest.background?.service_worker;
+    manifest.browser_action = { ...manifest.action, ...manifest.browser_action };
+    delete manifest.action;
+    // Firefox treats MV3 host grants as revocable. MV2 puts the same scope
+    // in the required permissions list so it is granted on install or upgrade.
+    manifest.permissions = Array.from(new Set([...(manifest.permissions || []), ...hostPermissions]));
+    delete manifest.host_permissions;
+    manifest.content_security_policy = extensionCsp;
+  } else {
+    delete manifest.background?.scripts;
+    delete manifest.browser_specific_settings;
+    manifest.host_permissions = hostPermissions;
+    manifest.content_security_policy = {
+      ...(manifest.content_security_policy || {}),
+      extension_pages: extensionCsp,
+    };
+  }
 
   return JSON.stringify(manifest, null, 2);
 }

@@ -1,13 +1,12 @@
-import log from './logger';
-
 const COMMON_API_PERMISSIONS = ['proxy', 'tabs', 'webRequest', 'webNavigation'];
 const BROWSER_SPECIFIC_PERMISSIONS = process.env.BROWSER === 'firefox'
   ? ['webRequestBlocking']
   : ['webRequestAuthProvider'];
 
+const WEB_ORIGINS = ['http://*/*', 'https://*/*'];
 const REQUIRED_VPN_PERMISSION = {
   permissions: [...COMMON_API_PERMISSIONS, ...BROWSER_SPECIFIC_PERMISSIONS],
-  origins: ['<all_urls>'],
+  origins: WEB_ORIGINS,
 } as chrome.permissions.Permissions;
 const OPEN_DEBOUNCE_MS = 2000;
 
@@ -23,9 +22,10 @@ const callbackResult = <T>(fn: (done: (result: T) => void) => void): Promise<T |
     }
   });
 
-function includesRequiredOrigin(origins: string[] | undefined): boolean {
+function includesRequiredOrigins(origins: string[] | undefined): boolean {
   return Array.isArray(origins) &&
-    (origins.includes('<all_urls>') || origins.includes('*://*/*'));
+    (origins.includes('<all_urls>') || origins.includes('*://*/*') ||
+      WEB_ORIGINS.every((origin) => origins.includes(origin)));
 }
 
 function includesRequiredAPIs(permissions: string[] | undefined): boolean {
@@ -38,7 +38,8 @@ export function wasRequiredVpnPermissionRemoved(
 ): boolean {
   if (!removed) return false;
   return Boolean(
-    removed.origins?.some((origin) => origin === '<all_urls>' || origin === '*://*/*') ||
+    removed.origins?.some((origin) => origin === '<all_urls>' || origin === '*://*/*' ||
+      WEB_ORIGINS.includes(origin)) ||
     removed.permissions?.some((permission) =>
       (REQUIRED_VPN_PERMISSION.permissions || []).includes(permission as chrome.runtime.ManifestPermission)),
   );
@@ -68,7 +69,7 @@ export const hasRequiredVpnPermissions = async (): Promise<boolean> => {
       const granted = await callbackResult<chrome.permissions.Permissions>((done) =>
         chrome.permissions.getAll(done));
       if (granted && typeof granted === 'object') {
-        return includesRequiredOrigin(granted.origins) && includesRequiredAPIs(granted.permissions);
+        return includesRequiredOrigins(granted.origins) && includesRequiredAPIs(granted.permissions);
       }
     }
   } catch {
@@ -78,24 +79,6 @@ export const hasRequiredVpnPermissions = async (): Promise<boolean> => {
   // If the permissions API exists, API object presence is not proof that the
   // user still granted access. Treat an indeterminate response as revoked.
   return false;
-};
-
-export const requestRequiredVpnPermissions = async (): Promise<boolean> => {
-  if (!chrome.permissions?.request) return false;
-
-  // Keep request() as the first async browser call in the click handler so
-  // Firefox retains the user gesture for its permission prompt.
-  const granted = await callbackResult<boolean>((done) => {
-    chrome.permissions.request(REQUIRED_VPN_PERMISSION, (result) => {
-      if (chrome.runtime?.lastError) {
-        log.warn('permissions', 'request failed:', chrome.runtime.lastError.message);
-        done(false);
-        return;
-      }
-      done(Boolean(result));
-    });
-  });
-  return granted === true;
 };
 
 const focusTab = async (tab: chrome.tabs.Tab): Promise<boolean> => {

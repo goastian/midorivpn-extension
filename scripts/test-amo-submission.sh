@@ -32,7 +32,7 @@ exit 9
 WEB_EXT
 chmod 0700 "${fixture}/node_modules/.bin/web-ext"
 mkdir -p "${fixture}/firefox" "${fixture}/chrome" "${fixture}/source/docs"
-printf '%s\n' '{"manifest_version":3,"version":"2.0.0","browser_specific_settings":{"gecko":{"id":"midorivpn@astian.org"}},"content_security_policy":{"extension_pages":"script-src '\''self'\''; object-src '\''none'\''"}}' > "${fixture}/firefox/manifest.json"
+printf '%s\n' '{"manifest_version":2,"version":"2.0.0","permissions":["<all_urls>"],"browser_specific_settings":{"gecko":{"id":"midorivpn@astian.org"}},"content_security_policy":"script-src '\''self'\''; object-src '\''none'\''"}' > "${fixture}/firefox/manifest.json"
 printf '%s\n' '{"manifest_version":3,"version":"2.0.0","background":{"service_worker":"background.js"},"content_security_policy":{"extension_pages":"script-src '\''self'\''; object-src '\''none'\''"}}' > "${fixture}/chrome/manifest.json"
 for browser in firefox chrome; do
   printf '/* test package, not a release */\n' > "${fixture}/${browser}/background.js"

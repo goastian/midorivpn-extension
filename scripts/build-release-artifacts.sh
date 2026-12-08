@@ -3,23 +3,42 @@ set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="${RELEASE_OUTPUT_DIR:-${ROOT_DIR}/release-artifacts}"
-VERSION="$(jq -r .version "${ROOT_DIR}/package.json")"
 REQUIRED_ENV=(
-  APP_ENV API_URL ACCOUNT_URL PUBLIC_BASE_URL AUTHENTIK_ISSUER
+  API_URL ACCOUNT_URL PUBLIC_BASE_URL AUTHENTIK_ISSUER
   AUTHENTIK_AUTHORIZATION_URL AUTHENTIK_CLIENT_ID AUTHENTIK_REDIRECT_URI
   EXTENSION_CALLBACK_PATH
 )
 
-for command_name in date find git jq npm sha256sum sort tar zip; do
+for command_name in date find git jq node npm sha256sum sort tar zip; do
   command -v "${command_name}" >/dev/null || { echo "error: ${command_name} is required" >&2; exit 1; }
 done
-for variable_name in "${REQUIRED_ENV[@]}"; do
-  [[ -n "${!variable_name:-}" ]] || { echo "error: ${variable_name} is required" >&2; exit 1; }
-done
+
+export APP_ENV="${APP_ENV-production}"
 [[ "${APP_ENV}" == "production" ]] || {
   echo "error: APP_ENV must be production for release artifacts" >&2
   exit 1
 }
+
+if [[ -f "${ROOT_DIR}/.env" ]]; then
+  local_config="$(cd "${ROOT_DIR}" && node -e '
+    const { readFileSync } = require("node:fs");
+    const { parse } = require("dotenv");
+    const config = parse(readFileSync(".env"));
+    const keys = process.argv.slice(1);
+    process.stdout.write(JSON.stringify(Object.fromEntries(keys.map((key) => [key, config[key]]))));
+  ' -- "${REQUIRED_ENV[@]}" EDGE_PROBE_ORIGINS)"
+  for variable_name in "${REQUIRED_ENV[@]}" EDGE_PROBE_ORIGINS; do
+    if [[ ! -v ${variable_name} ]]; then
+      value="$(jq -r --arg key "${variable_name}" '.[$key] // empty' <<<"${local_config}")"
+      export "${variable_name}=${value}"
+    fi
+  done
+fi
+
+for variable_name in "${REQUIRED_ENV[@]}"; do
+  [[ -n "${!variable_name:-}" ]] || { echo "error: ${variable_name} is required" >&2; exit 1; }
+done
+VERSION="$(jq -r .version "${ROOT_DIR}/package.json")"
 
 has_git=false
 if git -C "${ROOT_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then

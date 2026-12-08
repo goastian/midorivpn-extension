@@ -2,7 +2,6 @@
   "manifest_version": 3,
   "name": "MidoriVPN",
   "description": "Surf the web safely and privately with Midori VPN",
-  "version": "2.0.0",
   "author": "Astian, Inc.",
   "action": {
     "default_popup": "popup.html"

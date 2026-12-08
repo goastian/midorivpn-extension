@@ -7,6 +7,7 @@ const CopyWebpackPlugin = require('copy-webpack-plugin');
 const MiniCssExtractPlugin = require('mini-css-extract-plugin');
 
 const webpack = require('webpack');
+const { version } = require('./package.json');
 const { app_env, browser } = require('./config/config.js');
 const { parseProbeOrigins } = require('./config/probe-origins.js');
 const EDGE_PROBE_ORIGINS = parseProbeOrigins(process.env.EDGE_PROBE_ORIGINS);
@@ -77,6 +78,7 @@ function manifestMerge(fileMain, fileBrowser) {
   const main = JSON.parse(fs.readFileSync(fileMain, 'utf8'));
   const browserManifest = JSON.parse(fs.readFileSync(fileBrowser, 'utf8'));
   const manifest = merge(main, browserManifest);
+  manifest.version = version;
 
   if (manifest.background && Array.isArray(manifest.background.scripts)) {
     manifest.background.scripts = Array.from(new Set(manifest.background.scripts));

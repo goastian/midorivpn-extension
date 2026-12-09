@@ -445,7 +445,12 @@ const handlers: Record<string, (message: BackgroundMessage, sender: MessageSende
 
 async function prepareBrowserStartup(): Promise<boolean> {
   const session = browserAdapter.target === 'firefox' ? browser.storage.session : chrome.storage.session;
-  const isNewSession = !session || !(await session.get(STARTED_SESSION_KEY))[STARTED_SESSION_KEY];
+  let isNewSession = true;
+  try {
+    isNewSession = !session || !(await session.get(STARTED_SESSION_KEY))[STARTED_SESSION_KEY];
+  } catch {
+    isNewSession = true;
+  }
   if (browserAdapter.target === 'chrome') {
     try {
       const record = await loadPolicyRecord();
@@ -469,15 +474,26 @@ async function prepareBrowserStartup(): Promise<boolean> {
   policyRead ||= Promise.resolve(policyRecord(stored[DOMAIN_POLICY_KEY]));
   const { startup } = readLocationPreferences(stored[LOCATION_PREFERENCES_KEY]);
   if (startup !== 'resume') await proxyFailover.prepareStartup(startup);
-  await session?.set({ [STARTED_SESSION_KEY]: true });
+  try {
+    await session?.set({ [STARTED_SESSION_KEY]: true });
+  } catch {
+    // Session storage is best-effort; losing it only re-runs startup prep.
+  }
   return true;
 }
 
 let startupReady = false;
-const startup = prepareBrowserStartup().then((isNewSession) => {
-  startupReady = true;
-  return isNewSession;
-});
+const startup = prepareBrowserStartup().then(
+  (isNewSession) => {
+    startupReady = true;
+    return isNewSession;
+  },
+  (error) => {
+    log.error('boot', 'Browser startup preparation failed:', error);
+    startupReady = true;
+    return false;
+  },
+);
 let restorationStarted = false;
 function restoreOnBoot(force = false): void {
   void startup.then(async (isNewSession) => {

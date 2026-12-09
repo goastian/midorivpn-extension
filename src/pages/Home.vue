@@ -254,8 +254,19 @@ export default {
     .home-container {
         width: 100%;
         min-width: 0;
-        height: 100vh;
-        height: 100dvh;
+        height: auto;
+        min-height: min(var(--popup-height), 100dvh);
+        gap: .5rem;
+        padding: 1rem .9rem .9rem;
+    }
+
+    .hero {
+        gap: .55rem;
+    }
+
+    .shield-logo {
+        width: 72px;
+        height: 72px;
     }
 }
 </style>

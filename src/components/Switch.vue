@@ -207,4 +207,10 @@ export default {
     line-height: 1.25;
     text-align: center;
 }
+
+@media screen and (min-width: 360px) and (pointer: coarse) {
+    .control-wrapper {
+        width: min(112px, 100%);
+    }
+}
 </style>

@@ -122,8 +122,8 @@ export default {
   .containerApp {
     width: 100%;
     min-width: 0;
-    height: 100vh;
-    height: 100dvh;
+    height: auto;
+    min-height: min(var(--popup-height), 100dvh);
   }
 }
 .containerApp.is-hidden :deep(*) {

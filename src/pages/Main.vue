@@ -277,7 +277,7 @@ export default {
   .main-container {
     width: 100%;
     min-width: 0;
-    min-height: 100dvh;
+    min-height: min(var(--popup-height), 100dvh);
   }
 }
 @media (max-width: 240px), (max-height: 350px) {

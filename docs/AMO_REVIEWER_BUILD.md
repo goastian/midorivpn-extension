@@ -20,6 +20,7 @@ for key in APP_ENV API_URL ACCOUNT_URL PUBLIC_BASE_URL AUTHENTIK_ISSUER \
   printf -v "$key" '%s' "$value"
   export "$key"
 done
+export EDGE_PROBE_ORIGINS="$(jq -r '.EDGE_PROBE_ORIGINS // ""' release-build-inputs.json)"
 ```
 
 Then run:

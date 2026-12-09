@@ -445,7 +445,7 @@ const handlers: Record<string, (message: BackgroundMessage, sender: MessageSende
 
 async function prepareBrowserStartup(): Promise<boolean> {
   const session = browserAdapter.target === 'firefox' ? browser.storage.session : chrome.storage.session;
-  let isNewSession = true;
+  let isNewSession: boolean;
   try {
     isNewSession = !session || !(await session.get(STARTED_SESSION_KEY))[STARTED_SESSION_KEY];
   } catch {

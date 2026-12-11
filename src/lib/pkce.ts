@@ -19,10 +19,13 @@ function transactionKey(state: string): string {
 }
 
 function storageAreas(): StorageArea[] {
-  if (typeof chrome === 'undefined' || !chrome.storage) return [];
+  // Firefox MV2 exposes promise-based storage under browser, not chrome.
+  const firefox = (globalThis as { browser?: { storage?: typeof chrome.storage } }).browser;
+  const storage = firefox?.storage ?? (typeof chrome === 'undefined' ? undefined : chrome.storage);
+  if (!storage) return [];
   const areas: StorageArea[] = [];
-  if (chrome.storage.session) areas.push(chrome.storage.session as StorageArea);
-  if (chrome.storage.local) areas.push(chrome.storage.local as StorageArea);
+  if (storage.session) areas.push(storage.session as StorageArea);
+  if (storage.local) areas.push(storage.local as StorageArea);
   return areas;
 }
 

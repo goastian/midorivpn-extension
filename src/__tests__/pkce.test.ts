@@ -45,6 +45,18 @@ beforeEach(() => {
 });
 
 describe('PKCE transaction storage', () => {
+  it('uses Firefox promise storage instead of the MV2 callback namespace', async () => {
+    const firefoxArea = storageArea({});
+    vi.stubGlobal('browser', { storage: { local: firefoxArea } });
+    try {
+      await storePkceTransaction('firefox-state', verifierA, 1000);
+      await expect(loadPkceTransaction('firefox-state', 2000)).resolves.toBe(verifierA);
+      expect(chromeMock.storage.local.set).not.toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal('browser', undefined);
+    }
+  });
+
   it('keeps simultaneous OAuth transactions independent', async () => {
     await Promise.all([
       storePkceTransaction('state-a', verifierA, 1000),

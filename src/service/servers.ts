@@ -1,27 +1,14 @@
 import { api, getAuthSessionKey } from '../lib/api';
 import log from '../utils/logger';
-import { resolveProxyServer, type ActiveServer } from '../utils/proxy-routing';
 import type { ProxyCandidate } from '../runtime/proxy-failover';
 
-export interface ServerRecord extends ActiveServer {
-    id: string;
-    name?: string;
-    location?: string;
-    country_code?: string;
-    probe_url?: string;
-}
-
 export interface ServerLoadMetadata {
-    total: number;
-    eligibleProxy: number;
-    filteredOut: number;
     source: 'init' | 'cache' | 'network' | 'error';
     error: string | null;
 }
 
 export interface ServerLoadResult {
-    servers: ServerRecord[] | null;
-    active: ServerRecord | null;
+    servers: ProxyCandidate[] | null;
     meta: ServerLoadMetadata;
 }
 
@@ -71,24 +58,16 @@ export class ServerManager {
 
     private async fetchServers(): Promise<ServerLoadResult> {
         try {
-            const servers = await api.get<ServerRecord[]>('/api/v1/control/servers');
-            const total = Array.isArray(servers) ? servers.length : 0;
-            const eligible = Array.isArray(servers)
-                ? servers.filter((server) => resolveProxyServer(server) !== null)
-                : [];
-
             return {
-                servers: eligible,
-                active: null,
-                meta: { total, eligibleProxy: eligible.length, filteredOut: total - eligible.length, source: 'network', error: null },
+                servers: await this.loadProxyCandidates(),
+                meta: { source: 'network', error: null },
             };
         } catch (error) {
             log.error('servers', 'Error loading servers:', error);
             return {
                 servers: null,
-                active: null,
                 meta: {
-                    total: 0, eligibleProxy: 0, filteredOut: 0, source: 'error',
+                    source: 'error',
                     error: error instanceof Error ? error.message : String(error),
                 },
             };
@@ -104,23 +83,7 @@ export class ServerManager {
 
     async getManualCandidate(serverId: string): Promise<ProxyCandidate | null> {
         const result = await this.loadServers(true, serverId);
-        const server = result.servers?.find((entry) => entry.id === serverId);
-        if (!server) return null;
-        const proxy = resolveProxyServer(server);
-        const probeURL = normalizeProbeURL(server.probe_url);
-        if (!proxy || !validEndpointHost(proxy.host) || !probeURL) return null;
-        return {
-            ...server,
-            id: server.id,
-            name: server.name || server.country_code || 'Global Server',
-            location: server.location || '',
-            country_code: server.country_code || '',
-            protocol: 'proxy',
-            probe_url: probeURL,
-            endpoint: proxy.host,
-            port: proxy.port,
-            priority: 0,
-        };
+        return result.servers?.find((entry) => entry.id === serverId) ?? null;
     }
 }
 

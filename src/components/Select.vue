@@ -113,7 +113,7 @@ export default {
         togglePicker() {
             this.open = true;
             this.$emit('picker-change', true);
-            void this.vpn.loadServers();
+            void this.vpn.loadServers(true);
         },
 
         async closePicker() {

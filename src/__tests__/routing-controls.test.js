@@ -26,6 +26,7 @@ describe('proxy routing controls', () => {
       expect(wrapper.get('[role="status"]').text()).toContain('Lisbon · Portugal · PT-01');
       expect(wrapper.find('#location-search').exists()).toBe(false);
       await trigger.trigger('click');
+      expect(vpn.loadServers).toHaveBeenCalledWith(true);
       await vi.waitFor(() => expect(document.activeElement?.id).toBe('location-search'));
       await wrapper.get('#location-search').trigger('keydown', { key: 'Escape' });
       expect(document.activeElement).toBe(trigger.element);

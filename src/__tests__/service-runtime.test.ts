@@ -11,44 +11,39 @@ import { UserManager } from '../service/user';
 
 const apiGet = vi.mocked(api.get);
 
+function proxyCandidate(id: string) {
+    return {
+        id,
+        name: id,
+        protocol: 'proxy',
+        probe_url: 'https://vpn.example/.well-known/midorivpn/edge-health',
+        endpoint: 'proxy.example',
+        port: 443,
+        priority: 10,
+    };
+}
+
 describe('background service adapters', () => {
     beforeEach(() => {
         apiGet.mockReset();
         vi.mocked(getAuthSessionKey).mockResolvedValue('account-1');
     });
 
-    it('filters unhealthy transports and reuses a non-empty server cache', async () => {
-        apiGet.mockResolvedValue([
-            {
-                id: 'proxy-ready',
-                transports: [{
-                    protocol: 'proxy',
-                    host: 'vpn.example',
-                    port: 443,
-                    enabled: true,
-                    health_status: 'healthy',
-                }],
-            },
-            {
-                id: 'wireguard-only',
-                transports: [{
-                    protocol: 'wireguard',
-                    host: 'vpn.example',
-                    port: 51820,
-                    enabled: true,
-                    health_status: 'healthy',
-                }],
-            },
-        ]);
+    it('lists every eligible proxy candidate and refreshes the catalog on demand', async () => {
+        const initial = [proxyCandidate('falkenstein'), proxyCandidate('nuremberg')];
+        apiGet.mockResolvedValueOnce(initial).mockResolvedValueOnce([...initial, proxyCandidate('boston')]);
         const manager = new ServerManager();
 
         const first = await manager.loadServers();
         const second = await manager.loadServers();
 
-        expect(first.servers?.map((server) => server.id)).toEqual(['proxy-ready']);
-        expect(first.meta).toMatchObject({ total: 2, eligibleProxy: 1, filteredOut: 1 });
+        expect(first.servers?.map((server) => server.id)).toEqual(['falkenstein', 'nuremberg']);
         expect(second.meta.source).toBe('cache');
         expect(apiGet).toHaveBeenCalledTimes(1);
+        expect(apiGet).toHaveBeenCalledWith('/api/v1/control/servers/candidates?protocol=proxy');
+
+        const refreshed = await manager.loadServers(true);
+        expect(refreshed.servers?.map((server) => server.id)).toEqual(['falkenstein', 'nuremberg', 'boston']);
     });
 
     it('does not retain an empty server response for the full cache TTL', async () => {
@@ -62,10 +57,7 @@ describe('background service adapters', () => {
     });
 
     it('shares the cold and explicit catalog loads, then revalidates missing servers only once', async () => {
-        const server = {
-            id: 'available',
-            transports: [{ protocol: 'proxy', host: 'vpn.example', port: 443, enabled: true, health_status: 'healthy' }],
-        };
+        const server = proxyCandidate('available');
         apiGet.mockResolvedValue([server]);
         const manager = new ServerManager();
         await Promise.all([manager.loadServers(), manager.loadServers()]);
@@ -89,7 +81,7 @@ describe('background service adapters', () => {
         await vi.waitFor(() => expect(apiGet).toHaveBeenCalledOnce());
         vi.mocked(getAuthSessionKey).mockResolvedValue('account-2');
         await expect(manager.loadServers()).resolves.toMatchObject({ servers: [] });
-        release([{ id: 'previous-account' }]);
+        release([proxyCandidate('previous-account')]);
         await previous;
     });
 
@@ -132,16 +124,13 @@ describe('background service adapters', () => {
         await expect(new ServerManager().loadProxyCandidates()).rejects.toThrow('Invalid proxy candidate');
     });
 
-    it('keeps a manual server pinned and requires its explicit probe URL', async () => {
-        apiGet.mockResolvedValue([{
-            id: 'manual', name: 'Manual', probe_url: 'https://vpn.example/.well-known/midorivpn/edge-health',
-            transports: [{ protocol: 'proxy', host: 'proxy.example', port: 443, enabled: true, health_status: 'healthy' }],
-        }]);
+    it('keeps a manual server pinned while it remains eligible', async () => {
+        apiGet.mockResolvedValue([proxyCandidate('other'), proxyCandidate('manual')]);
         const manager = new ServerManager();
         await expect(manager.getManualCandidate('manual')).resolves.toMatchObject({
             id: 'manual', endpoint: 'proxy.example', port: 443,
         });
-        apiGet.mockResolvedValueOnce([]);
+        apiGet.mockResolvedValueOnce([proxyCandidate('other')]);
         await expect(manager.getManualCandidate('manual')).resolves.toBeNull();
         expect(apiGet).toHaveBeenCalledTimes(2);
     });

@@ -23,6 +23,7 @@ import { exchangeCode } from '../lib/oauth';
 import serverManager from '../service/servers';
 import user from '../service/user';
 import { REDIRECT_URI } from '../utils/authentification';
+import { allowedEdgeProbeURL } from '../utils/edge-probe';
 import log from '../utils/logger';
 import { hasRequiredVpnPermissions } from '../utils/permissions';
 import { createProxyAuthenticationHandler } from '../utils/proxy-auth-listener';
@@ -137,14 +138,7 @@ function storedProxyCandidate(value: unknown): ProxyCandidate | null {
   if (typeof candidate.id !== 'string' || !candidate.id || candidate.protocol !== 'proxy' ||
       typeof candidate.endpoint !== 'string' || !candidate.endpoint ||
       !Number.isInteger(candidate.port) || (candidate.port as number) < 1 || (candidate.port as number) > 65535 ||
-      !Array.isArray(candidate.transports)) return null;
-  try {
-    const probe = new URL(candidate.probe_url || '');
-    if (probe.protocol !== 'https:' || probe.pathname !== '/.well-known/midorivpn/edge-health' ||
-        probe.username || probe.password || probe.search || probe.hash) return null;
-  } catch {
-    return null;
-  }
+      !Array.isArray(candidate.transports) || !allowedEdgeProbeURL(candidate.probe_url)) return null;
   return candidate as ProxyCandidate;
 }
 

@@ -5,15 +5,16 @@ import { resolve } from 'node:path';
 
 const [reference, candidate] = process.argv.slice(2);
 if (!reference || !candidate) throw new Error('Pass two Firefox build directories, reference first.');
-const proxyCandidate = (index) => ({
+const proxyCandidate = (index, probeNamespace) => ({
   id: 'edge-' + index, name: 'Edge ' + index, protocol: 'proxy', location: 'lab', country_code: 'DO',
   endpoint: 'proxy.example.test', port: 443, priority: 24 - index,
-  probe_url: 'https://edge-' + index + '.example.test/.well-known/midorivpn/edge-health',
+  probe_url: `https://edge-${index}.${probeNamespace}/.well-known/midorivpn/edge-health`,
   transports: [{ protocol: 'proxy', host: 'proxy.example.test', port: 443, enabled: true, health_status: 'healthy' }],
 });
-const candidates = Array.from({ length: 24 }, (_, index) => proxyCandidate(index));
-
 async function makeBundle(directory) {
+  const manifest = JSON.parse(await readFile(resolve(directory, 'manifest.json'), 'utf8'));
+  const probeNamespace = /https:\/\/\*\.([a-z0-9.-]+):\*/.exec(manifest.content_security_policy)?.[1] || 'example.test';
+  const candidates = Array.from({ length: 24 }, (_, index) => proxyCandidate(index, probeNamespace));
   const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encrypted = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode('lab')));
@@ -95,7 +96,10 @@ async function makeBundle(directory) {
       trace('probes');
       return new Response(null, { status: 204 });
     }
-    if (path.endsWith('/candidates')) return Response.json({ ok: true, data: candidates });
+    if (path.endsWith('/candidates')) {
+      trace('candidates');
+      return Response.json({ ok: true, data: candidates });
+    }
     if (path.endsWith('/servers')) {
       trace('catalog');
       await sleep(20);

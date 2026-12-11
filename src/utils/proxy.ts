@@ -1,5 +1,6 @@
 import log from './logger';
 import { hasRequiredVpnPermissions } from './permissions';
+import { allowedEdgeProbeURL } from './edge-probe';
 import {
   resolveProxyServer,
   buildBypassDomains,
@@ -17,14 +18,8 @@ let bypassDomains = new Set(staticBypassDomains);
 
 export function setProbeBypassURLs(values: string[]): void {
   const probeBypassDomains = values.flatMap((value) => {
-    try {
-      const parsed = new URL(value);
-      if (parsed.protocol !== 'https:' || parsed.pathname !== '/.well-known/midorivpn/edge-health' ||
-          parsed.username || parsed.password || parsed.search || parsed.hash) return [];
-      return [parsed.hostname];
-    } catch {
-      return [];
-    }
+    const probeURL = allowedEdgeProbeURL(value);
+    return probeURL ? [probeURL.hostname] : [];
   });
   bypassDomains = new Set([...staticBypassDomains, ...probeBypassDomains]);
 }

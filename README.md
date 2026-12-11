@@ -16,11 +16,13 @@ Firefox and Chromium extension that routes browser traffic through an authentica
   state validation; simultaneous sign-in flows retain independent, bounded
   verifier transactions.
 - Access/refresh tokens encrypted with AES-GCM using a non-extractable key stored by IndexedDB; no password-derived or cleartext persistence fallback.
-- Production CSP denies every source by default and permits configured API,
-  identity and explicit regional health-probe origins. Set `EDGE_PROBE_ORIGINS`
-  to every independent Core origin used by this build, comma separated, HTTPS
-  only and without paths or wildcards. A new regional origin requires a new
-  validated extension build; the API cannot broaden CSP dynamically.
+- Production CSP permits the configured API and identity origins. Regional
+  probes are limited to the exact `/.well-known/midorivpn/edge-health` path
+  over HTTPS under the managed DNS name in `PUBLIC_BASE_URL`, including its
+  subdomains. Use a dedicated HTTPS hostname with at least three DNS labels.
+  Control can advertise a new node in this namespace without a client build.
+  `EDGE_PROBE_ORIGINS` optionally lists explicit HTTPS origins for existing
+  nodes outside the namespace.
 - Logout clears account data and pending OAuth flows without rotating the
   installation UUID. Download suggestions do not inspect GPU identifiers or
   request high-entropy browser client hints.
@@ -99,9 +101,9 @@ normal build never uploads or publishes anything.
 ## Runtime flow
 
 1. The background worker restores the encrypted OAuth session.
-2. `/api/v1/control/servers` supplies manual choices. Automatic mode uses
-   `/api/v1/control/servers/candidates?protocol=proxy` and measures only its
-   validated HTTPS health endpoints.
+2. The location picker refreshes `/api/v1/control/servers/candidates?protocol=proxy`
+   when opened. Manual and automatic selection use the same eligible catalog
+   and probe its validated HTTPS health endpoints.
 3. The user keeps automatic selection or pins a manual server, then enables
    browser proxy mode.
 4. The extension reuses one private installation UUID and sends it with the

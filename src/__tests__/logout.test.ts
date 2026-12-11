@@ -1,29 +1,30 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { webcrypto } from 'node:crypto';
 import Auth from '../utils/authentification';
+import { loadPkceTransaction } from '../lib/pkce';
+import { callbackStorage } from './storage-mock';
+
+vi.hoisted(() => {
+    vi.stubEnv('AUTHENTIK_ISSUER', 'https://accounts.example.com/application/o/midori/');
+    vi.stubEnv('AUTHENTIK_AUTHORIZATION_URL', 'https://accounts.example.com/application/o/authorize/');
+    vi.stubEnv('AUTHENTIK_CLIENT_ID', 'test-extension');
+    vi.stubEnv('AUTHENTIK_REDIRECT_URI', 'https://app.example.com/extension/callback');
+});
 
 const local: Record<string, unknown> = {};
 const session: Record<string, unknown> = {};
-function area(data: Record<string, unknown>) {
-    return {
-        get: vi.fn((keys: string[] | null, callback?: (value: Record<string, unknown>) => void) => {
-            const selected = keys === null ? { ...data } : Object.fromEntries(keys.filter(key => key in data).map(key => [key, data[key]]));
-            callback?.(selected);
-            return Promise.resolve(selected);
-        }),
-        remove: vi.fn((keys: string[], callback?: () => void) => {
-            keys.forEach(key => delete data[key]); callback?.(); return Promise.resolve();
-        }),
-        clear: vi.fn(async () => { Object.keys(data).forEach(key => delete data[key]); }),
-    };
-}
+const createTab = vi.fn((_tab: { url: string }, callback: () => void) => callback());
 
 beforeEach(() => {
     Object.keys(local).forEach(key => delete local[key]);
     Object.keys(session).forEach(key => delete session[key]);
+    createTab.mockClear();
+    vi.stubGlobal('crypto', webcrypto);
     vi.stubGlobal('chrome', {
-        storage: { local: area(local), session: area(session) },
+        storage: { local: { ...callbackStorage(local), clear: vi.fn() }, session: callbackStorage(session) },
         runtime: { sendMessage: vi.fn((_message, callback) => callback()), lastError: undefined },
         action: { setBadgeText: vi.fn() },
+        tabs: { create: createTab },
     });
     vi.spyOn(window, 'close').mockImplementation(() => undefined);
 });
@@ -37,4 +38,25 @@ it('removes account state and pending OAuth flows without rotating installation 
     expect(session['midori_pkce_transaction_v1:pending']).toBeUndefined();
     expect(chrome.runtime.sendMessage).toHaveBeenCalledWith({ type: 'disconnectProxy' }, expect.any(Function));
     expect(chrome.storage.local.clear).not.toHaveBeenCalled();
+});
+
+it('opens a new PKCE authorization after signing out with callback-only storage', async () => {
+    const auth = new Auth();
+    await auth.signIn();
+    const first = new URL(createTab.mock.calls[0][0].url);
+    const firstState = first.searchParams.get('state')!;
+    await expect(loadPkceTransaction(firstState)).resolves.toHaveLength(128);
+
+    await auth.logout();
+    await expect(loadPkceTransaction(firstState)).resolves.toBeNull();
+
+    await auth.signIn();
+    const second = new URL(createTab.mock.calls[1][0].url);
+    const secondState = second.searchParams.get('state')!;
+    expect(second.origin + second.pathname).toBe('https://accounts.example.com/application/o/authorize/');
+    expect(secondState).not.toBe(firstState);
+    const verifier = await loadPkceTransaction(secondState);
+    expect(verifier).toHaveLength(128);
+    const digest = await webcrypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier!));
+    expect(second.searchParams.get('code_challenge')).toBe(Buffer.from(digest).toString('base64url'));
 });

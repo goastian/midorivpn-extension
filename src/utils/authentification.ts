@@ -1,5 +1,6 @@
 import { disableBadge } from './badge';
 import { clearTokens, PROXY_DEVICE_IDENTITY_KEY } from '../lib/api';
+import { readStorage, removeStorage } from '../lib/extension-storage';
 import { clearPkceTransactions, storePkceTransaction } from '../lib/pkce';
 import log from './logger';
 
@@ -63,8 +64,8 @@ async function codeChallenge(): Promise<{ verifier: string; challenge: string }>
 
 class Auth {
   async signIn() {
-    if (typeof chrome !== 'undefined' && chrome.storage?.local?.remove) {
-      await chrome.storage.local.remove(['auth_error']);
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+      await removeStorage(chrome.storage.local, ['auth_error']);
     }
     const state = generateCode(40);
     const { verifier, challenge } = await codeChallenge();
@@ -119,11 +120,11 @@ class Auth {
 
     await clearTokens();
     await clearPkceTransactions();
-    if (typeof chrome !== 'undefined' && chrome.storage?.local?.remove) {
+    if (typeof chrome !== 'undefined' && chrome.storage?.local) {
       // Logout clears account/session data, never installation identity. Do
       // not clear then restore: that can race a background credential request.
-      const stored = await chrome.storage.local.get(null);
-      await chrome.storage.local.remove(Object.keys(stored).filter(key => key !== PROXY_DEVICE_IDENTITY_KEY));
+      const stored = await readStorage(chrome.storage.local, null);
+      await removeStorage(chrome.storage.local, Object.keys(stored).filter(key => key !== PROXY_DEVICE_IDENTITY_KEY));
     }
     disableBadge();
     if (typeof window !== 'undefined' && window.close) {

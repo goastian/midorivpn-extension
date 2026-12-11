@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { callbackStorage } from './storage-mock';
 
 vi.mock('../utils/authentification', () => ({
     API_URL: 'https://api.example.com',
@@ -14,22 +15,8 @@ const sessionStore: Record<string, any> = {};
 const localStore: Record<string, any> = {};
 const chromeMock = {
     storage: {
-        local: {
-            set: vi.fn(async (data: Record<string, any>) => Object.assign(localStore, data)),
-            remove: vi.fn(async (keys: string[]) => {
-                for (const k of keys) delete localStore[k];
-            }),
-        },
-        session: {
-            get: vi.fn(async (keys: string[]) => {
-                const out: Record<string, any> = {};
-                for (const k of keys) if (k in sessionStore) out[k] = sessionStore[k];
-                return out;
-            }),
-            remove: vi.fn(async (keys: string[]) => {
-                for (const k of keys) delete sessionStore[k];
-            }),
-        },
+        local: callbackStorage(localStore),
+        session: callbackStorage(sessionStore),
     },
 };
 (globalThis as any).chrome = chromeMock;
@@ -96,8 +83,8 @@ describe('exchangeCode', () => {
         expect(saveTokens).toHaveBeenCalledWith('a', 'r', 60);
         expect(chromeMock.storage.session.remove).toHaveBeenCalledWith([
             'midori_pkce_transaction_v1:s', 'pkce_state', 'pkce_verifier',
-        ]);
-        expect(chromeMock.storage.local.remove).toHaveBeenCalledWith(['auth_error']);
+        ], expect.any(Function));
+        expect(chromeMock.storage.local.remove).toHaveBeenCalledWith(['auth_error'], expect.any(Function));
     });
 
     it('stores a user-visible error when the extension origin is revoked', async () => {

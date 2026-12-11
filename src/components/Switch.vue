@@ -45,7 +45,7 @@ export default {
 
     computed: {
         status() {
-            if (this.vpn.failoverPhase === 'connected') return this.t.unverified;
+            if (this.vpn.failoverPhase === 'connected') return this.t.connected;
             if (this.vpn.failoverPhase === 'retrying') return this.t.retrying;
             if (this.connecting || this.vpn.failoverPhase === 'connecting') return this.t.connecting;
             return this.vpn.failoverError ? this.t.interrupted : this.t.disconnected;

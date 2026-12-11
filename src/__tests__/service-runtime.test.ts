@@ -16,7 +16,7 @@ function proxyCandidate(id: string) {
         id,
         name: id,
         protocol: 'proxy',
-        probe_url: 'https://vpn.example/.well-known/midorivpn/edge-health',
+        probe_url: 'https://vpn.example.test/.well-known/midorivpn/edge-health',
         endpoint: 'proxy.example',
         port: 443,
         priority: 10,
@@ -92,7 +92,7 @@ describe('background service adapters', () => {
             location: 'Santo Domingo',
             country_code: 'DO',
             protocol: 'proxy',
-            probe_url: 'https://vpn.example/.well-known/midorivpn/edge-health',
+            probe_url: 'https://vpn.example.test/.well-known/midorivpn/edge-health',
             endpoint: 'proxy.example',
             port: 443,
             priority: 10,
@@ -105,10 +105,27 @@ describe('background service adapters', () => {
         expect(apiGet).toHaveBeenCalledWith('/api/v1/control/servers/candidates?protocol=proxy');
     });
 
+    it('lists and selects only candidates with approved regional probes', async () => {
+        const boston = {
+            ...proxyCandidate('boston'), country_code: 'US',
+            probe_url: 'https://us.vpn.example.test/.well-known/midorivpn/edge-health',
+        };
+        const outside = {
+            ...proxyCandidate('outside'),
+            probe_url: 'https://edge.outside.test/.well-known/midorivpn/edge-health',
+        };
+        apiGet.mockResolvedValue([outside, boston]);
+        const manager = new ServerManager();
+
+        await expect(manager.loadServers()).resolves.toMatchObject({ servers: [expect.objectContaining({ id: 'boston' })] });
+        await expect(manager.loadProxyCandidates()).resolves.toMatchObject([expect.objectContaining({ id: 'boston' })]);
+        await expect(manager.getManualCandidate('outside')).resolves.toBeNull();
+    });
+
     it('rejects malformed or non-HTTPS failover probes fail-closed', async () => {
         apiGet.mockResolvedValue([{
             id: 'server-1', name: 'Principal', protocol: 'proxy',
-            probe_url: 'http://vpn.example/.well-known/midorivpn/edge-health',
+            probe_url: 'http://vpn.example.test/.well-known/midorivpn/edge-health',
             endpoint: 'proxy.example', port: 443, priority: 10,
         }]);
         const manager = new ServerManager();
@@ -118,7 +135,7 @@ describe('background service adapters', () => {
     it('rejects a candidate endpoint that is a URL instead of a host', async () => {
         apiGet.mockResolvedValue([{
             id: 'server-1', name: 'Principal', protocol: 'proxy',
-            probe_url: 'https://vpn.example/.well-known/midorivpn/edge-health',
+            probe_url: 'https://vpn.example.test/.well-known/midorivpn/edge-health',
             endpoint: 'https://proxy.example/path', port: 443, priority: 10,
         }]);
         await expect(new ServerManager().loadProxyCandidates()).rejects.toThrow('Invalid proxy candidate');

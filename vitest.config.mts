@@ -12,6 +12,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: true,
+    env: { PUBLIC_BASE_URL: 'https://vpn.example.test', EDGE_PROBE_ORIGINS: '' },
     include: ['src/**/*.test.ts', 'src/**/*.test.js'],
     coverage: {
       provider: 'v8',

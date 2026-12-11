@@ -17,7 +17,6 @@ jobs:
       API_URL: https://vpn.example.test
       ACCOUNT_URL: https://vpn.example.test
       PUBLIC_BASE_URL: https://vpn.example.test
-      EDGE_PROBE_ORIGINS: https://de.vpn.example.test
       AUTHENTIK_ISSUER: https://accounts.example.test/application/o/vpn/
       AUTHENTIK_AUTHORIZATION_URL: https://accounts.example.test/application/o/authorize/
       AUTHENTIK_CLIENT_ID: ci-public-client

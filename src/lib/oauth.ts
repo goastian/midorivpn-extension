@@ -1,10 +1,9 @@
 import { API_URL, REDIRECT_URI } from '../utils/authentification';
 import { saveTokens } from './api';
 import { parseRetryAfterMs } from '../utils/http';
+import { removeStorage, writeStorage } from './extension-storage';
 import { consumePkceTransaction, loadPkceTransaction } from './pkce';
 import log from '../utils/logger';
-
-declare const chrome: any;
 
 const TRANSIENT_EXCHANGE_STATUSES = new Set([502, 503, 504]);
 const DEFAULT_EXCHANGE_RETRY_MS = 1000;
@@ -13,16 +12,16 @@ const AUTH_ERROR_KEY = 'auth_error';
 type AuthErrorCode = 'origin_revoked' | 'invalid_callback' | 'service_unavailable';
 
 async function saveAuthError(code: AuthErrorCode): Promise<void> {
-  if (typeof chrome !== 'undefined' && chrome.storage?.local?.set) {
-    await chrome.storage.local.set({
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    await writeStorage(chrome.storage.local, {
       [AUTH_ERROR_KEY]: { code, occurred_at: Date.now() },
     });
   }
 }
 
 async function clearAuthError(): Promise<void> {
-  if (typeof chrome !== 'undefined' && chrome.storage?.local?.remove) {
-    await chrome.storage.local.remove([AUTH_ERROR_KEY]);
+  if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+    await removeStorage(chrome.storage.local, [AUTH_ERROR_KEY]);
   }
 }
 

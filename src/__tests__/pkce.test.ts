@@ -1,27 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { callbackStorage } from './storage-mock';
 
 const sessionStore: Record<string, unknown> = {};
 const localStore: Record<string, unknown> = {};
 
-function storageArea(store: Record<string, unknown>) {
-  return {
-    get: vi.fn(async (requested: string | string[] | null) => {
-      if (requested === null) return { ...store };
-      const keys = Array.isArray(requested) ? requested : [requested];
-      return Object.fromEntries(keys.filter((key) => key in store).map((key) => [key, store[key]]));
-    }),
-    set: vi.fn(async (values: Record<string, unknown>) => { Object.assign(store, values); }),
-    remove: vi.fn(async (requested: string | string[]) => {
-      for (const key of Array.isArray(requested) ? requested : [requested]) delete store[key];
-    }),
-  };
-}
-
 const chromeMock = {
   storage: {
-    session: storageArea(sessionStore),
-    local: storageArea(localStore),
+    session: callbackStorage(sessionStore),
+    local: callbackStorage(localStore),
   },
+  runtime: { lastError: undefined as { message: string } | undefined },
 };
 vi.stubGlobal('chrome', chromeMock);
 
@@ -46,7 +34,12 @@ beforeEach(() => {
 
 describe('PKCE transaction storage', () => {
   it('uses Firefox promise storage instead of the MV2 callback namespace', async () => {
-    const firefoxArea = storageArea({});
+    const callbacks = callbackStorage({});
+    const firefoxArea = {
+      get: (keys: string | string[] | null) => new Promise(resolve => callbacks.get(keys, resolve)),
+      set: (values: Record<string, unknown>) => new Promise<void>(resolve => callbacks.set(values, resolve)),
+      remove: (keys: string | string[]) => new Promise<void>(resolve => callbacks.remove(keys, resolve)),
+    };
     vi.stubGlobal('browser', { storage: { local: firefoxArea } });
     try {
       await storePkceTransaction('firefox-state', verifierA, 1000);
@@ -74,6 +67,19 @@ describe('PKCE transaction storage', () => {
 
     await expect(loadPkceTransaction('state-a', 2000)).resolves.toBeNull();
     await expect(loadPkceTransaction('state-b', 2000)).resolves.toBe(verifierB);
+  });
+
+  it('uses local storage when the browser rejects the session write', async () => {
+    chromeMock.storage.session.set.mockImplementationOnce((_values, callback) => {
+      chromeMock.runtime.lastError = { message: 'Storage access denied' };
+      callback?.();
+      chromeMock.runtime.lastError = undefined;
+    });
+
+    await storePkceTransaction('state-a', verifierA, 1000);
+
+    expect(sessionStore).toEqual({});
+    await expect(loadPkceTransaction('state-a', 2000)).resolves.toBe(verifierA);
   });
 
   it('removes expired verifier material fail-closed', async () => {

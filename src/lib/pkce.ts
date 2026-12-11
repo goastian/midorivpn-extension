@@ -1,3 +1,5 @@
+import { readStorage, removeStorage, writeStorage } from './extension-storage';
+
 const PKCE_KEY_PREFIX = 'midori_pkce_transaction_v1:';
 const LEGACY_KEYS = ['pkce_state', 'pkce_verifier'];
 const PKCE_TTL_MS = 15 * 60 * 1000;
@@ -19,14 +21,20 @@ function transactionKey(state: string): string {
 }
 
 function storageAreas(): StorageArea[] {
-  // Firefox MV2 exposes promise-based storage under browser, not chrome.
-  const firefox = (globalThis as { browser?: { storage?: typeof chrome.storage } }).browser;
-  const storage = firefox?.storage ?? (typeof chrome === 'undefined' ? undefined : chrome.storage);
-  if (!storage) return [];
-  const areas: StorageArea[] = [];
-  if (storage.session) areas.push(storage.session as StorageArea);
-  if (storage.local) areas.push(storage.local as StorageArea);
-  return areas;
+  const browserStorage = (globalThis as {
+    browser?: { storage?: { local?: StorageArea; session?: StorageArea } };
+  }).browser?.storage;
+  const browserAreas = [browserStorage?.session, browserStorage?.local].filter(area => area !== undefined);
+  if (browserAreas.length) return browserAreas;
+
+  const chromeStorage = globalThis.chrome?.storage;
+  return [chromeStorage?.session, chromeStorage?.local]
+    .filter(area => area !== undefined)
+    .map((area): StorageArea => ({
+      get: keys => readStorage(area, keys),
+      set: values => writeStorage(area, values),
+      remove: keys => removeStorage(area, keys),
+    }));
 }
 
 function validTransaction(value: unknown, now: number): value is PkceTransaction {

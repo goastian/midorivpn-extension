@@ -1,4 +1,5 @@
 import { countryCode, type StartupMode } from '../utils/location-preferences';
+import { allowedEdgeProbeURL } from '../utils/edge-probe';
 import type { ActiveServer, ProxyServer } from '../utils/proxy-routing';
 
 export type ProxySelectionMode = 'automatic' | 'manual';
@@ -68,14 +69,8 @@ export async function probeCandidateHTTPS(
   clock: () => number = () => performance.now(),
   signal?: AbortSignal,
 ): Promise<number | null> {
-  let parsed: URL;
-  try {
-    parsed = new URL(candidate.probe_url);
-  } catch {
-    return null;
-  }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash ||
-      parsed.pathname !== '/.well-known/midorivpn/edge-health') return null;
+  const probeURL = allowedEdgeProbeURL(candidate.probe_url);
+  if (!probeURL) return null;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
@@ -84,7 +79,7 @@ export async function probeCandidateHTTPS(
   const started = clock();
   try {
     if (signal?.aborted) return null;
-    const response = await fetcher(parsed.toString(), {
+    const response = await fetcher(probeURL.href, {
       method: 'HEAD',
       cache: 'no-store',
       credentials: 'omit',

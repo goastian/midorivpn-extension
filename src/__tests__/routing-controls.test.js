@@ -2,6 +2,7 @@ import { createPinia } from 'pinia';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Select from '../components/Select.vue';
+import VSwitch from '../components/Switch.vue';
 import Main from '../pages/Main.vue';
 import SiteRules from '../components/SiteRules.vue';
 import useVpnStore from '../stores/useVpnStore';
@@ -9,6 +10,33 @@ import useVpnStore from '../stores/useVpnStore';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('proxy routing controls', () => {
+  it('shows Connected only after the background establishes the connection', async () => {
+    const pinia = createPinia();
+    const vpn = useVpnStore(pinia);
+    const wrapper = mount(VSwitch, { global: { plugins: [pinia] } });
+    try {
+      const status = wrapper.get('[role="status"]');
+      expect(status.text()).toBe('Disconnected');
+
+      for (const [phase, label] of [
+        ['connecting', 'Connecting…'],
+        ['connected', 'Connected'],
+        ['retrying', 'Reconnecting…'],
+      ]) {
+        vpn.applyFailoverStatus({ enabled: true, phase });
+        await flushPromises();
+        expect(status.text()).toBe(label);
+        expect(status.classes().includes('active')).toBe(phase === 'connected');
+      }
+
+      vpn.applyFailoverStatus({ enabled: false, phase: 'off', lastError: 'proxy_configuration_failed' });
+      await flushPromises();
+      expect(status.text()).toBe('Connection unavailable');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('opens the picker, focuses search and keeps the effective server separate from preference', async () => {
     const pinia = createPinia();
     const vpn = useVpnStore(pinia);

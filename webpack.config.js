@@ -10,6 +10,7 @@ const webpack = require('webpack');
 const { version } = require('./package.json');
 const { app_env, browser } = require('./config/config.js');
 const { parseProbeOrigins } = require('./config/probe-origins.js');
+const { edgeProbeConnectSources } = require('./src/utils/edge-probe.ts');
 const EDGE_PROBE_ORIGINS = parseProbeOrigins(process.env.EDGE_PROBE_ORIGINS);
 
 const requiredEnvironment = [
@@ -49,13 +50,12 @@ function safeOrigin(value) {
 }
 
 function buildExtensionPagesCsp() {
-  const origins = new Set(EDGE_PROBE_ORIGINS);
-  [API_URL, ACCOUNT_URL, AUTHENTIK_ISSUER, AUTHENTIK_AUTHORIZATION_URL]
+  const origins = [API_URL, ACCOUNT_URL, AUTHENTIK_ISSUER, AUTHENTIK_AUTHORIZATION_URL]
     .map(safeOrigin)
-    .filter(Boolean)
-    .forEach((o) => origins.add(o));
+    .filter(Boolean);
+  const probeSources = edgeProbeConnectSources(PUBLIC_BASE_URL, EDGE_PROBE_ORIGINS);
 
-  const connectSrc = ["'self'", ...origins].join(' ');
+  const connectSrc = ["'self'", ...new Set([...origins, ...probeSources])].join(' ');
   // In development the popup connects to webpack-dev-server (HMR / sockjs).
   const devSources = app_env === 'development'
     ? " http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*"
@@ -183,6 +183,7 @@ const config = {
       'process.env.API_URL': JSON.stringify(API_URL),
       'process.env.ACCOUNT_URL': JSON.stringify(ACCOUNT_URL),
       'process.env.PUBLIC_BASE_URL': JSON.stringify(PUBLIC_BASE_URL),
+      'process.env.EDGE_PROBE_ORIGINS': JSON.stringify([...EDGE_PROBE_ORIGINS, safeOrigin(API_URL)].filter(Boolean).join(',')),
       'process.env.AUTHENTIK_ISSUER': JSON.stringify(AUTHENTIK_ISSUER),
       'process.env.AUTHENTIK_CLIENT_ID': JSON.stringify(AUTHENTIK_CLIENT_ID),
       'process.env.AUTHENTIK_AUTHORIZATION_URL': JSON.stringify(AUTHENTIK_AUTHORIZATION_URL),

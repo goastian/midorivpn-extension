@@ -1,5 +1,6 @@
 import { api, getAuthSessionKey } from '../lib/api';
 import log from '../utils/logger';
+import { allowedEdgeProbeURL, parseEdgeProbeURL } from '../utils/edge-probe';
 import type { ProxyCandidate } from '../runtime/proxy-failover';
 
 export interface ServerLoadMetadata {
@@ -78,24 +79,12 @@ export class ServerManager {
         const path = '/api/v1/control/servers/candidates?protocol=proxy';
         const payload = signal ? await api.get<unknown>(path, { signal }) : await api.get<unknown>(path);
         if (!Array.isArray(payload)) throw new Error('Invalid proxy candidate response');
-        return payload.map(normalizeProxyCandidate);
+        return payload.map(normalizeProxyCandidate).filter(({ probe_url }) => allowedEdgeProbeURL(probe_url) !== null);
     }
 
     async getManualCandidate(serverId: string): Promise<ProxyCandidate | null> {
         const result = await this.loadServers(true, serverId);
         return result.servers?.find((entry) => entry.id === serverId) ?? null;
-    }
-}
-
-function normalizeProbeURL(value: unknown): string | null {
-    if (typeof value !== 'string') return null;
-    try {
-        const parsed = new URL(value);
-        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
-        if (parsed.pathname !== '/.well-known/midorivpn/edge-health') return null;
-        return parsed.toString();
-    } catch {
-        return null;
     }
 }
 
@@ -107,7 +96,7 @@ function normalizeProxyCandidate(value: unknown): ProxyCandidate {
     const endpoint = typeof candidate.endpoint === 'string' ? candidate.endpoint.trim() : '';
     const port = Number(candidate.port);
     const priority = Number(candidate.priority);
-    const probeURL = normalizeProbeURL(candidate.probe_url);
+    const probeURL = parseEdgeProbeURL(candidate.probe_url);
     if (!id || !name || candidate.protocol !== 'proxy' || !validEndpointHost(endpoint) || !probeURL ||
         !Number.isInteger(port) || port < 1 || port > 65535 ||
         !Number.isInteger(priority) || priority < 0 || priority > 1000) {
@@ -119,7 +108,7 @@ function normalizeProxyCandidate(value: unknown): ProxyCandidate {
         location: typeof candidate.location === 'string' ? candidate.location : '',
         country_code: typeof candidate.country_code === 'string' ? candidate.country_code : '',
         protocol: 'proxy',
-        probe_url: probeURL,
+        probe_url: probeURL.href,
         endpoint,
         port,
         priority,

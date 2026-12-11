@@ -16,7 +16,7 @@ const candidate = (id: string, priority = 0): ProxyCandidate => ({
   location: 'test',
   country_code: 'DO',
   protocol: 'proxy',
-  probe_url: `https://${id}.example/.well-known/midorivpn/edge-health`,
+  probe_url: `https://${id}.vpn.example.test/.well-known/midorivpn/edge-health`,
   endpoint: `${id}.example`,
   port: 443,
   priority,
@@ -122,15 +122,31 @@ describe('proxy failover selector', () => {
     let clock = 10;
     await expect(probeCandidateHTTPS(candidate('edge'), fetcher as typeof fetch, () => (clock += 5))).resolves.toBe(5);
     expect(fetcher).toHaveBeenCalledWith(
-      'https://edge.example/.well-known/midorivpn/edge-health',
+      'https://edge.vpn.example.test/.well-known/midorivpn/edge-health',
       expect.objectContaining({ method: 'HEAD', cache: 'no-store', credentials: 'omit', redirect: 'error' }),
     );
-    await expect(probeCandidateHTTPS({ ...candidate('edge'), probe_url: 'http://edge.example/.well-known/midorivpn/edge-health' }, fetcher as typeof fetch)).resolves.toBeNull();
-    await expect(probeCandidateHTTPS({ ...candidate('edge'), probe_url: 'https://edge.example/health' }, fetcher as typeof fetch)).resolves.toBeNull();
+    await expect(probeCandidateHTTPS({ ...candidate('edge'), probe_url: 'http://edge.vpn.example.test/.well-known/midorivpn/edge-health' }, fetcher as typeof fetch)).resolves.toBeNull();
+    await expect(probeCandidateHTTPS({ ...candidate('edge'), probe_url: 'https://edge.vpn.example.test/health' }, fetcher as typeof fetch)).resolves.toBeNull();
+    await expect(probeCandidateHTTPS({ ...candidate('edge'), probe_url: 'https://edge.outside.test/.well-known/midorivpn/edge-health' }, fetcher as typeof fetch)).resolves.toBeNull();
+    expect(fetcher).toHaveBeenCalledOnce();
   });
 });
 
 describe('proxy failover lifecycle', () => {
+  it('connects automatically to a new US subdomain after three HTTPS probes', async () => {
+    const { runtime, deps, state } = harness({ preferredCountry: 'US' });
+    const boston = { ...candidate('us'), country_code: 'US', name: 'Boston' };
+    deps.listAutomaticCandidates.mockResolvedValue([candidate('other-country'), boston]);
+    const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
+    deps.probe.mockImplementation(item => probeCandidateHTTPS(item, fetcher));
+
+    await expect(runtime.connect()).resolves.toBe(true);
+
+    expect(fetcher.mock.calls).toHaveLength(3);
+    expect(deps.getScopedCredential).toHaveBeenCalledWith(boston.id);
+    expect(state()).toMatchObject({ phase: 'connected', activeServer: boston });
+  });
+
   it('connects automatically to the lowest RTT candidate and persists it', async () => {
     const { runtime, deps, state } = harness();
     await expect(runtime.connect()).resolves.toBe(true);

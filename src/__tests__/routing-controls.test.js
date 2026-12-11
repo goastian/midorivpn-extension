@@ -161,3 +161,55 @@ describe('proxy routing controls', () => {
     }
   });
 });
+
+describe('plan options in the connected popup', () => {
+  it('shows onboarding, usage and upgrades while a free account is already connected', async () => {
+    const plan = {
+      plan_slug: 'free', onboarding_required: true, limit_bytes: 2_000_000_000,
+      used_bytes: 500_000_000, resets_at: '2027-01-01T00:00:00Z',
+    };
+    const sendMessage = vi.fn((message, callback) => callback({ success: true, data: message.type === 'chooseFreeProxyPlan'
+      ? { ...plan, onboarding_required: false }
+      : plan,
+    }));
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+    const pinia = createPinia();
+    useVpnStore(pinia).applyFailoverStatus({ enabled: true, phase: 'connected' });
+    const wrapper = mount(Main, { global: { plugins: [pinia] } });
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Choose your plan'));
+      expect(wrapper.text()).toContain('500 MB');
+      expect(wrapper.text()).toContain('1.5 GB');
+      expect(wrapper.text()).toContain('Average speed');
+      await wrapper.get('.choose-free').trigger('click');
+      await flushPromises();
+      expect(wrapper.text()).not.toContain('Choose your plan');
+      await wrapper.get('.balance-row button').trigger('click');
+      expect(sendMessage).toHaveBeenCalledWith({
+        type: 'openProxyCheckout', disconnectForCheckout: false, directCheckout: false,
+      }, expect.any(Function));
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('keeps both upgrade destinations when the API cannot return a balance', async () => {
+    const sendMessage = vi.fn((message, callback) => callback({
+      success: message.type === 'openProxyCheckout',
+    }));
+    vi.stubGlobal('chrome', { runtime: { sendMessage } });
+    const wrapper = mount(Main, { global: { plugins: [createPinia()] } });
+    try {
+      await vi.waitFor(() => expect(wrapper.text()).toContain('Could not refresh your data balance.'));
+      await wrapper.get('.balance-row button').trigger('click');
+      await flushPromises();
+      await wrapper.get('.checkout-link').trigger('click');
+      expect(sendMessage).toHaveBeenCalledWith({
+        type: 'openProxyCheckout', disconnectForCheckout: false, directCheckout: true,
+      }, expect.any(Function));
+      expect(wrapper.text()).not.toContain('0 MB');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});

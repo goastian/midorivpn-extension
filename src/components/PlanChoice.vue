@@ -1,15 +1,11 @@
 <template>
     <section class="plan-choice" :aria-busy="busy">
         <h2>{{ t.choose }}</h2>
-        <article>
-            <p>{{ t.allowance.replace('{data}', format(plan.limit_bytes)) }}</p>
+        <p>{{ plan.limit_bytes > 0 ? t.allowance.replace('{data}', format(plan.limit_bytes)) : t.freeHelp }}</p>
+        <div class="choice-actions">
             <button class="choose-free" type="button" :disabled="busy" @click="$emit('free')">{{ t.free }}</button>
-        </article>
-        <article>
-            <p>{{ plan.upgrade_url ? t.paidHelp : t.checkoutUnavailable }}</p>
-            <button type="button" :disabled="busy || !plan.upgrade_url" @click="$emit('upgrade')">{{ t.paid }}</button>
-        </article>
-        <p v-if="error" role="alert">{{ error }}</p>
+            <button type="button" :disabled="busy" :title="t.paidHelp" @click="$emit('upgrade')">{{ t.paid }}</button>
+        </div>
     </section>
 </template>
 
@@ -20,7 +16,6 @@ export default {
     props: {
         plan: { type: Object, required: true },
         busy: Boolean,
-        error: { type: String, default: '' },
     },
     emits: ['free', 'upgrade'],
     data() {
@@ -30,12 +25,11 @@ export default {
 </script>
 
 <style scoped>
-.plan-choice { display: grid; gap: .55rem; padding: .2rem 0 .45rem; }
-h2 { margin: .2rem 0; font-size: 1.1rem; text-align: center; color: #14283f; }
-article { display: grid; gap: .55rem; padding: .65rem .75rem; border: 1px solid #d8e2ed; border-radius: .65rem; background: #fff; }
+.plan-choice { display: grid; gap: .4rem; padding: .6rem .7rem; border: 1px solid #d8e2ed; border-radius: .65rem; }
+h2 { margin: 0; font-size: .95rem; color: #14283f; }
+.choice-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; }
 p { margin: 0; color: #475569; font-size: .77rem; }
-button { min-height: 2rem; border: 1px solid #075985; border-radius: .4rem; background: #fff; color: #075985; font-weight: 650; }
+button { min-height: 2rem; padding: .25rem; border: 1px solid #075985; border-radius: .4rem; background: #fff; color: #075985; font-size: .74rem; font-weight: 650; }
 .choose-free { color: #fff; background: #075985; }
 button:disabled { opacity: .6; }
-[role="alert"] { color: #991b1b; }
 </style>

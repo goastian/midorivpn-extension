@@ -10,8 +10,6 @@ import {
 } from '../utils/proxy';
 import {
   AUTH_SESSION_KEY,
-  APIError,
-  api,
   clearTokens,
   ensureValidAccessToken,
   getNextRefreshAttemptTimestamp,
@@ -24,6 +22,9 @@ import {
 import { exchangeCode } from '../lib/oauth';
 import serverManager from '../service/servers';
 import user from '../service/user';
+import { loadProxyPlan } from '../service/proxy-plan';
+import { popupLocale } from '../i18n/popup';
+import { proxyPlansURL } from '../utils/proxy-plan';
 import { REDIRECT_URI } from '../utils/authentification';
 import { allowedEdgeProbeURL } from '../utils/edge-probe';
 import log from '../utils/logger';
@@ -350,6 +351,8 @@ type BackgroundMessage = {
   rememberRecent?: unknown;
   feature?: unknown;
   enabled?: unknown;
+  disconnectForCheckout?: unknown;
+  directCheckout?: unknown;
 };
 
 let viewSession: Promise<boolean> | null = null;
@@ -420,24 +423,6 @@ type MessageSender = chrome.runtime.MessageSender;
 const rememberLocation = (message: BackgroundMessage, sender: MessageSender): boolean =>
   message.privateWindow === false && !sender.tab?.incognito && !chrome.extension?.inIncognitoContext;
 
-interface ProxyPlan {
-  plan_slug: string;
-  limit_bytes: number;
-  used_bytes: number;
-  onboarding_required: boolean;
-  unlimited_until?: string;
-  upgrade_url?: string;
-}
-
-async function getProxyPlan(): Promise<ProxyPlan | null> {
-  try {
-    return await api.get<ProxyPlan | undefined>('/api/v1/control/proxy-plan') || null;
-  } catch (error) {
-    if (error instanceof APIError && error.status === 404) return null;
-    throw error;
-  }
-}
-
 const handlers: Record<string, (message: BackgroundMessage, sender: MessageSender) => Promise<unknown>> = {
   loadServers: (message) => serverManager.loadServers(message.forceRefresh === true, message.serverId),
   getViewSession: async () => {
@@ -449,18 +434,11 @@ const handlers: Record<string, (message: BackgroundMessage, sender: MessageSende
     return { signedIn, status, preferences, policy };
   },
   loadUser: async () => user.loadUser(),
-  getProxyPlan,
-  chooseFreeProxyPlan: () => api.post<ProxyPlan>('/api/v1/control/proxy-plan/free'),
-  openProxyCheckout: async () => {
-    const plan = await getProxyPlan();
-    if (!plan?.upgrade_url) throw new Error('Checkout unavailable');
-    const checkout = new URL(plan.upgrade_url);
-    if (checkout.protocol !== 'https:' || checkout.username || checkout.password) throw new Error('Invalid checkout URL');
-    const state = await readProxyFailoverState();
-    if (state.enabled && !plan.unlimited_until && plan.limit_bytes > 0 && plan.used_bytes >= plan.limit_bytes) {
-      await proxyFailover.disconnect();
-    }
-    await browser.tabs.create({ url: checkout.href });
+  getProxyPlan: () => loadProxyPlan(),
+  chooseFreeProxyPlan: () => loadProxyPlan(true),
+  openProxyCheckout: async ({ disconnectForCheckout, directCheckout }) => {
+    if (disconnectForCheckout === true && (await readProxyFailoverState()).enabled) await proxyFailover.disconnect();
+    await browser.tabs.create({ url: proxyPlansURL(popupLocale, directCheckout === true) });
   },
   getProxyFailoverStatus: readProxyFailoverState,
   connectProxy: async (message, sender) => {

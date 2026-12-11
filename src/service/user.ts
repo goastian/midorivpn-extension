@@ -6,6 +6,7 @@ export interface UserProfile {
     email?: string;
     display_name?: string;
     groups?: string[];
+    quota?: { plan_slug?: string; plan_name?: string };
 }
 
 type UserResponse = UserProfile & { data?: UserProfile };

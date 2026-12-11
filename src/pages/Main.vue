@@ -7,30 +7,31 @@
             <Options />
         </div>
 
-        <PlanChoice
-            v-if="plan?.onboarding_required && !vpn.enabled"
-            :plan="plan"
-            :busy="planBusy"
-            :error="planError"
-            @free="chooseFree"
-            @upgrade="openCheckout"
-        />
-        <template v-else>
-            <div class="center-switch-box">
-                <VSwitch :data-exhausted="dataExhausted" />
-            </div>
-            <PlanBalance
-                v-if="plan?.limit_bytes > 0"
-                :plan="plan"
-                :busy="planBusy"
-                :connected="vpn.enabled"
-                :error="planError"
-                @upgrade="openCheckout"
-            />
-            <p v-else-if="planError" class="plan-error" role="status">{{ planError }}</p>
-        </template>
+        <div class="center-switch-box">
+            <VSwitch :data-exhausted="dataExhausted" />
+        </div>
 
         <div class="content-card column justify-between">
+            <PlanChoice
+                v-if="plan?.onboarding_required"
+                :plan="plan"
+                :busy="planAction"
+                @free="chooseFree"
+                @upgrade="openCheckout"
+            />
+            <PlanBalance
+                :plan="plan"
+                :loading="planLoading"
+                :busy="planAction"
+                :connected="vpn.failoverPhase === 'connected'"
+                :enabled="vpn.enabled"
+                :show-upgrade="!plan?.onboarding_required"
+                :rate="trafficRate"
+                :error="planError"
+                @upgrade="openCheckout"
+                @checkout="openCheckout(true)"
+            />
+
             <div class="server-picker column ga-xs">
                 <h2 class="section-subtitle">{{ t.location }}</h2>
                 <VSelect @picker-change="pickingLocation = $event" />
@@ -77,6 +78,7 @@ import { normalizeDomain } from '../utils/domain-policy';
 import { popupMessages } from '../i18n/popup';
 import { planMessages } from '../i18n/plans';
 import { sendBackgroundMessage } from '../utils/background-message';
+import { hasProxyUsage, proxyTrafficRate, proxyTrafficSample } from '../utils/proxy-plan';
 
 export default {
     components: {
@@ -89,13 +91,19 @@ export default {
     data() {
         return {
             vpn: useVpnStore(), t: popupMessages, isMobile: false, pickingLocation: false, site: '',
-            plan: null, planBusy: false, planError: '',
+            plan: null, planLoading: true, planAction: false, planError: '', trafficSample: null, trafficRate: null,
         };
     },
 
     computed: {
         dataExhausted() {
-            return this.plan?.limit_bytes > 0 && !this.plan.unlimited_until && this.plan.used_bytes >= this.plan.limit_bytes;
+            return hasProxyUsage(this.plan) && !this.plan.unlimited_until && this.plan.used_bytes >= this.plan.limit_bytes;
+        },
+    },
+
+    watch: {
+        'vpn.failoverPhase'() {
+            if (this._planTimer) this.startPlanPolling();
         },
     },
 
@@ -105,9 +113,8 @@ export default {
 
     mounted() {
         if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-            this.refreshPlan();
-            this._planTimer = setInterval(this.refreshPlan, 15_000);
-            document.addEventListener('visibilitychange', this.refreshPlan);
+            this.startPlanPolling();
+            document.addEventListener('visibilitychange', this.planVisibilityChanged);
         }
         if (typeof chrome === 'undefined' || !chrome.tabs?.query) return;
         this.updateActiveTab();
@@ -117,7 +124,7 @@ export default {
 
     beforeUnmount() {
         clearInterval(this._planTimer);
-        document.removeEventListener('visibilitychange', this.refreshPlan);
+        document.removeEventListener('visibilitychange', this.planVisibilityChanged);
         this._activeTabRequest = null;
         if (typeof chrome === 'undefined') return;
         chrome.tabs?.onActivated?.removeListener(this.updateActiveTab);
@@ -125,40 +132,67 @@ export default {
     },
 
     methods: {
+        resetTrafficSample() {
+            this.trafficSample = null;
+            this.trafficRate = null;
+        },
+
+        planVisibilityChanged() {
+            this.resetTrafficSample();
+            if (!document.hidden) void this.refreshPlan();
+        },
+
+        startPlanPolling() {
+            clearInterval(this._planTimer);
+            this.resetTrafficSample();
+            void this.refreshPlan();
+            this._planTimer = setInterval(this.refreshPlan, this.vpn.failoverPhase === 'connected' ? 5_000 : 15_000);
+        },
+
         async refreshPlan() {
-            if (document.hidden || this.planBusy || this._loadingPlan) return;
+            if (document.hidden || this.planAction || this._loadingPlan) return;
             this._loadingPlan = true;
             try {
-                this.plan = await sendBackgroundMessage({ type: 'getProxyPlan' });
+                const plan = await sendBackgroundMessage({ type: 'getProxyPlan' });
+                if (this.planAction) return;
+                const sample = this.vpn.failoverPhase === 'connected' && !document.hidden
+                    ? proxyTrafficSample(plan, performance.now()) : null;
+                this.trafficRate = proxyTrafficRate(this.trafficSample, sample);
+                this.trafficSample = sample;
+                this.plan = plan;
                 this.planError = '';
             } catch {
+                this.resetTrafficSample();
                 this.planError = planMessages.unavailable;
             } finally {
                 this._loadingPlan = false;
+                this.planLoading = false;
             }
         },
 
         async chooseFree() {
-            this.planBusy = true;
+            this.planAction = true;
             this.planError = '';
             try {
-                this.plan = await sendBackgroundMessage({ type: 'chooseFreeProxyPlan' });
+                const plan = await sendBackgroundMessage({ type: 'chooseFreeProxyPlan' });
+                if (!plan) throw new Error('Free plan unavailable');
+                this.plan = plan;
             } catch {
                 this.planError = this.t.saveError;
             } finally {
-                this.planBusy = false;
+                this.planAction = false;
             }
         },
 
-        async openCheckout() {
-            this.planBusy = true;
+        async openCheckout(directCheckout = false) {
+            this.planAction = true;
             this.planError = '';
             try {
-                await sendBackgroundMessage({ type: 'openProxyCheckout' });
+                await sendBackgroundMessage({ type: 'openProxyCheckout', disconnectForCheckout: this.dataExhausted, directCheckout });
             } catch {
                 this.planError = planMessages.checkoutUnavailable;
             } finally {
-                this.planBusy = false;
+                this.planAction = false;
             }
         },
 
@@ -198,7 +232,6 @@ export default {
 </script>
 
 <style scoped>
-.plan-error { margin: 0; font-size: .72rem; color: #991b1b; }
 .main-container {
   width: 100%;
   min-height: var(--popup-height);

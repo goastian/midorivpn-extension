@@ -10,6 +10,8 @@ import {
 } from '../utils/proxy';
 import {
   AUTH_SESSION_KEY,
+  APIError,
+  api,
   clearTokens,
   ensureValidAccessToken,
   getNextRefreshAttemptTimestamp,
@@ -39,6 +41,9 @@ import { getMidoriPrivacyStatus, isTrustedMidoriPrivacyRequest } from '../utils/
 import { createBrowserRuntimeAdapter } from '../runtime/browser-adapter';
 import { createOAuthRuntime } from '../runtime/auth-runtime';
 import { createProxyRuntime, type AuthSessionState } from '../runtime/proxy-runtime';
+import { createCookieCleanup } from '../privacy/cookie-cleanup';
+import { createPrivacyRuntime } from '../privacy/runtime';
+import { isPrivacyFeature } from '../privacy/settings';
 import {
   createProxyFailoverRuntime,
   defaultProxyFailoverState,
@@ -239,6 +244,20 @@ async function loadDomainPolicy(): Promise<DomainPolicy> {
   return (await loadPolicyRecord()).policy;
 }
 
+const cookieCleanup = createCookieCleanup(browserAdapter.target === 'firefox', (error) => {
+  log.warn('privacy', 'Cookie cleanup failed:', error);
+});
+const privacy = createPrivacyRuntime({
+  firefox: browserAdapter.target === 'firefox',
+  readRoute: readProxyFailoverState,
+  readExclusions: async () => (await loadDomainPolicy()).exclusions,
+  readBypass: currentBypassDomains,
+  setCookieCleanup: cookieCleanup.setEnabled,
+});
+function refreshPrivacy(): void {
+  void privacy.synchronize().catch((error) => log.warn('privacy', 'Unable to apply settings:', error));
+}
+
 async function loadLocationPreferences(): Promise<LocationPreferences> {
   return readLocationPreferences((await readStorage([LOCATION_PREFERENCES_KEY]))[LOCATION_PREFERENCES_KEY]);
 }
@@ -329,6 +348,8 @@ type BackgroundMessage = {
   locationKey?: unknown;
   startup?: unknown;
   rememberRecent?: unknown;
+  feature?: unknown;
+  enabled?: unknown;
 };
 
 let viewSession: Promise<boolean> | null = null;
@@ -399,6 +420,24 @@ type MessageSender = chrome.runtime.MessageSender;
 const rememberLocation = (message: BackgroundMessage, sender: MessageSender): boolean =>
   message.privateWindow === false && !sender.tab?.incognito && !chrome.extension?.inIncognitoContext;
 
+interface ProxyPlan {
+  plan_slug: string;
+  limit_bytes: number;
+  used_bytes: number;
+  onboarding_required: boolean;
+  unlimited_until?: string;
+  upgrade_url?: string;
+}
+
+async function getProxyPlan(): Promise<ProxyPlan | null> {
+  try {
+    return await api.get<ProxyPlan | undefined>('/api/v1/control/proxy-plan') || null;
+  } catch (error) {
+    if (error instanceof APIError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 const handlers: Record<string, (message: BackgroundMessage, sender: MessageSender) => Promise<unknown>> = {
   loadServers: (message) => serverManager.loadServers(message.forceRefresh === true, message.serverId),
   getViewSession: async () => {
@@ -410,6 +449,19 @@ const handlers: Record<string, (message: BackgroundMessage, sender: MessageSende
     return { signedIn, status, preferences, policy };
   },
   loadUser: async () => user.loadUser(),
+  getProxyPlan,
+  chooseFreeProxyPlan: () => api.post<ProxyPlan>('/api/v1/control/proxy-plan/free'),
+  openProxyCheckout: async () => {
+    const plan = await getProxyPlan();
+    if (!plan?.upgrade_url) throw new Error('Checkout unavailable');
+    const checkout = new URL(plan.upgrade_url);
+    if (checkout.protocol !== 'https:' || checkout.username || checkout.password) throw new Error('Invalid checkout URL');
+    const state = await readProxyFailoverState();
+    if (state.enabled && !plan.unlimited_until && plan.limit_bytes > 0 && plan.used_bytes >= plan.limit_bytes) {
+      await proxyFailover.disconnect();
+    }
+    await browser.tabs.create({ url: checkout.href });
+  },
   getProxyFailoverStatus: readProxyFailoverState,
   connectProxy: async (message, sender) => {
     if (!(await ensureValidAccessToken())) throw new Error('Login session expired');
@@ -433,6 +485,11 @@ const handlers: Record<string, (message: BackgroundMessage, sender: MessageSende
   toggleLocationFavorite: updateLocationPreferences,
   updateLocationPreferences,
   clearRecentLocations: updateLocationPreferences,
+  getPrivacySettings: () => privacy.synchronize(),
+  updatePrivacySetting: async ({ feature, enabled }) => {
+    if (!isPrivacyFeature(feature) || typeof enabled !== 'boolean') throw new Error('Invalid privacy setting');
+    return privacy.synchronize({ feature, enabled });
+  },
   saveDomainExclusion: (message) => updateDomainPolicy(message, false),
   removeDomainExclusion: (message) => updateDomainPolicy(message, true),
 };
@@ -500,6 +557,11 @@ function restoreOnBoot(force = false): void {
 }
 badge();
 restoreOnBoot();
+const privacyReady = startup.then(() => privacy.synchronize()).catch((error) => {
+  log.warn('privacy', 'Unable to restore settings:', error);
+});
+privacy.registerFirefoxHeaders(privacyReady);
+cookieCleanup.register(() => privacyReady);
 
 const proxyAuthHandler = createProxyAuthenticationHandler({
   getToken: firefoxRoute ? firefoxRoute.getToken : getProxyScopedToken,
@@ -575,9 +637,11 @@ registerAllListeners();
 chrome.permissions?.onAdded?.addListener(() => {
   firefoxRoute?.invalidate();
   registerAllListeners();
+  refreshPrivacy();
 });
 chrome.permissions?.onRemoved?.addListener((removed) => {
   firefoxRoute?.invalidate();
+  refreshPrivacy();
   void proxyRuntime.handlePermissionRemoval(removed).catch((error) => {
     log.warn('permissions', 'Unable to process permission revocation:', error?.message || error);
   });
@@ -605,11 +669,16 @@ chrome.alarms?.onAlarm?.addListener((alarm) => {
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== 'local') return;
   const store = changes.store as { oldValue?: { state?: boolean }; newValue?: { state?: boolean } } | undefined;
+  const failover = changes[PROXY_FAILOVER_STORAGE_KEY];
   if ((store && store.oldValue?.state !== store.newValue?.state) ||
-      (changes[PROXY_FAILOVER_STORAGE_KEY] &&
-        routeKey(changes[PROXY_FAILOVER_STORAGE_KEY].oldValue as Partial<ProxyFailoverState> | undefined) !==
-          routeKey(changes[PROXY_FAILOVER_STORAGE_KEY].newValue as Partial<ProxyFailoverState> | undefined))) {
+      (failover && routeKey(failover.oldValue as Partial<ProxyFailoverState> | undefined) !==
+        routeKey(failover.newValue as Partial<ProxyFailoverState> | undefined))) {
     firefoxRoute?.invalidate();
+    refreshPrivacy();
+  }
+  if (changes[DOMAIN_POLICY_KEY] && !(changes[DOMAIN_POLICY_KEY].newValue as { pending?: boolean })?.pending) {
+    policyRead = Promise.resolve(policyRecord(changes[DOMAIN_POLICY_KEY].newValue));
+    refreshPrivacy();
   }
   const session = changes[AUTH_SESSION_KEY];
   if ((session && session.oldValue !== session.newValue) ||

@@ -11,6 +11,7 @@ const { version } = require('./package.json');
 const { app_env, browser } = require('./config/config.js');
 const { parseProbeOrigins } = require('./config/probe-origins.js');
 const { edgeProbeConnectSources } = require('./src/utils/edge-probe.ts');
+const privacyProfiles = require('./src/privacy/profiles.json');
 const EDGE_PROBE_ORIGINS = parseProbeOrigins(process.env.EDGE_PROBE_ORIGINS);
 
 const requiredEnvironment = [
@@ -84,18 +85,6 @@ function manifestMerge(fileMain, fileBrowser) {
     manifest.background.scripts = Array.from(new Set(manifest.background.scripts));
   }
 
-  // All MidoriVPN permissions are required at install time. Promote anything
-  // that may still live under optional_* into the required sets so the browser
-  // prompts the user up front instead of running with a half-broken background
-  // that crashes when proxy/webRequest/webNavigation are unavailable.
-  if (Array.isArray(manifest.optional_permissions)) {
-    manifest.permissions = Array.from(new Set([
-      ...(manifest.permissions || []),
-      ...manifest.optional_permissions,
-    ]));
-    delete manifest.optional_permissions;
-  }
-
   const hostPermissions = Array.from(new Set([
     ...(manifest.host_permissions || []),
     ...(manifest.optional_host_permissions || []),
@@ -126,12 +115,28 @@ function manifestMerge(fileMain, fileBrowser) {
   return JSON.stringify(manifest, null, 2);
 }
 
+const privacyEntries = {
+  workers: 'workers',
+  notifications: 'notifications',
+  ...Object.fromEntries([1, 2, 3].map(offset => [`agent-${offset}`, `agent=${offset}`])),
+};
+for (const [id, { locale }] of Object.entries(privacyProfiles)) {
+  privacyEntries[`locale-${locale}`] = `locale=${locale}`;
+  privacyEntries[`zone-${id}`] = `zone=${id}`;
+  privacyEntries[`geo-${id}`] = `geo=${id}`;
+}
+
 const config = {
   mode: app_env,
   entry: {
     popup: './src/main.js',
     background: path.join(__dirname, 'src', 'background', 'index.ts'),
     welcome: path.join(__dirname, 'src', 'welcome.js'),
+    ...Object.fromEntries(Object.entries(privacyEntries).map(([name, query]) =>
+      [`privacy/${name}`, {
+        import: `./src/privacy/page.js?${query}`,
+        filename: '[name].js',
+      }])),
   },
   output: {
     path: path.join(__dirname, 'dist'),
@@ -242,9 +247,7 @@ const config = {
   ],
   optimization: {
     splitChunks: {
-      chunks: (chunk) => {
-        return chunk.name !== 'background' && chunk.name !== 'welcome';
-      },
+      chunks: (chunk) => chunk.name === 'popup',
       minSize: 10000,
       maxSize: 50000,
     },

@@ -1,0 +1,44 @@
+{
+  "do": {
+    "country": "DO",
+    "cities": ["santo domingo"],
+    "locale": "es-DO",
+    "zone": "America/Santo_Domingo",
+    "coordinates": [18.4861, -69.9312]
+  },
+  "lisbon": {
+    "country": "PT",
+    "cities": ["lisbon", "lisboa"],
+    "locale": "pt-PT",
+    "zone": "Europe/Lisbon",
+    "coordinates": [38.7223, -9.1393]
+  },
+  "porto": {
+    "country": "PT",
+    "cities": ["porto", "oporto"],
+    "locale": "pt-PT",
+    "zone": "Europe/Lisbon",
+    "coordinates": [41.1579, -8.6291]
+  },
+  "miami": {
+    "country": "US",
+    "cities": ["miami"],
+    "locale": "en-US",
+    "zone": "America/New_York",
+    "coordinates": [25.7617, -80.1918]
+  },
+  "new-york": {
+    "country": "US",
+    "cities": ["new york", "new york city", "nyc"],
+    "locale": "en-US",
+    "zone": "America/New_York",
+    "coordinates": [40.7128, -74.006]
+  },
+  "ashburn": {
+    "country": "US",
+    "cities": ["ashburn"],
+    "locale": "en-US",
+    "zone": "America/New_York",
+    "coordinates": [39.0438, -77.4874]
+  }
+}

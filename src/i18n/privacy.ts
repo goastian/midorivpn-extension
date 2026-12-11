@@ -1,0 +1,51 @@
+import { popupLocale } from './popup';
+
+const messages = {
+    es: {
+        section: 'Privacidad', refresh: 'Recarga las páginas abiertas para aplicar los cambios.',
+        cookies: ['Borrar cookies al cerrar', 'Elimina las cookies propias del sitio al cerrar su última pestaña. Puede cerrar tu sesión.'],
+        notifications: ['No molestar', 'Bloquea las solicitudes de notificaciones de los sitios.'],
+        notificationsFirefox: 'En Firefox se aplica a las páginas cargadas. Las notificaciones push ya autorizadas pueden seguir llegando.',
+        webRTC: ['Protección WebRTC', 'Restringe WebRTC para reducir fugas de IP. Las llamadas pueden dejar de funcionar.'],
+        location: ['Ubicación del servidor', 'Comparte una ubicación aproximada del servidor con sitios que tienen permiso de ubicación.'],
+        timeZone: ['Zona horaria del servidor', 'Usa la zona horaria del servidor en las páginas que pasan por el proxy.'],
+        language: ['Idioma del servidor', 'Usa el idioma regional del servidor en las páginas y solicitudes que pasan por el proxy.'],
+        userAgent: ['Rotar agente de usuario', 'Cambia la versión del navegador que se comparte con los sitios al iniciar una sesión del navegador.'],
+        workers: ['Bloquear workers', 'Impide que las páginas inicien workers o registren service workers nuevos. Puede afectar el uso sin conexión.'],
+        off: '', active: 'Activo', permission: 'Falta el permiso del navegador.', disconnected: 'Se aplica al conectar.',
+        unknownRegion: 'El servidor no tiene datos para este ajuste.', conflict: 'Otra extensión o política controla este ajuste.',
+        error: 'El navegador no pudo aplicar el ajuste.',
+    },
+    en: {
+        section: 'Privacy', refresh: 'Reload open pages to apply changes.',
+        cookies: ['Clear cookies on close', 'Clears first-party cookies when the last tab for a site closes. This can sign you out.'],
+        notifications: ['Do not disturb', 'Blocks notification requests from websites.'],
+        notificationsFirefox: 'In Firefox this applies to loaded pages. Previously allowed background push notifications can still arrive.',
+        webRTC: ['WebRTC protection', 'Restricts WebRTC to reduce IP leaks. Calls may stop working.'],
+        location: ['Server location', 'Shares an approximate server location with sites that have location permission.'],
+        timeZone: ['Server time zone', 'Uses the server time zone on pages routed through the proxy.'],
+        language: ['Server language', 'Uses the server’s regional language on pages and requests routed through the proxy.'],
+        userAgent: ['Rotate user agent', 'Changes the browser version sent to sites at the start of a browser session.'],
+        workers: ['Block workers', 'Stops pages from starting workers or registering new service workers. This can affect offline use.'],
+        off: '', active: 'Active', permission: 'Browser permission needed.', disconnected: 'Applies when connected.',
+        unknownRegion: 'The server has no data for this setting.', conflict: 'Another extension or policy controls this setting.',
+        error: 'The browser could not apply this setting.',
+    },
+    pt: {
+        section: 'Privacidade', refresh: 'Recarregue as páginas abertas para aplicar as alterações.',
+        cookies: ['Limpar cookies ao fechar', 'Remove os cookies próprios do site quando a última aba é fechada. Isso pode encerrar sua sessão.'],
+        notifications: ['Não perturbe', 'Bloqueia pedidos de notificações dos sites.'],
+        notificationsFirefox: 'No Firefox, aplica-se às páginas carregadas. Notificações push já autorizadas ainda podem chegar.',
+        webRTC: ['Proteção WebRTC', 'Restringe o WebRTC para reduzir vazamentos de IP. Chamadas podem parar de funcionar.'],
+        location: ['Localização do servidor', 'Compartilha a localização aproximada do servidor com sites que têm permissão de localização.'],
+        timeZone: ['Fuso horário do servidor', 'Usa o fuso horário do servidor nas páginas roteadas pelo proxy.'],
+        language: ['Idioma do servidor', 'Usa o idioma regional do servidor nas páginas e solicitações roteadas pelo proxy.'],
+        userAgent: ['Alternar o agente do usuário', 'Altera a versão do navegador enviada aos sites a cada nova sessão do navegador.'],
+        workers: ['Bloquear workers', 'Impede que as páginas iniciem workers ou registrem novos service workers. Pode afetar o uso offline.'],
+        off: '', active: 'Ativo', permission: 'O navegador precisa de permissão.', disconnected: 'Aplica-se ao conectar.',
+        unknownRegion: 'O servidor não tem dados para este ajuste.', conflict: 'Outra extensão ou política controla este ajuste.',
+        error: 'O navegador não conseguiu aplicar este ajuste.',
+    },
+};
+
+export const privacyMessages = messages[popupLocale];

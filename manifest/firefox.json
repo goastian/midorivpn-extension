@@ -25,6 +25,7 @@
   "permissions": [
     "webRequestBlocking"
   ],
+  "optional_permissions": ["browserSettings"],
   "browser_specific_settings": {
     "gecko": {
       "id": "midorivpn@astian.org",

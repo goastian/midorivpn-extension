@@ -7,9 +7,28 @@
             <Options />
         </div>
 
-        <div class="center-switch-box">
-            <VSwitch />
-        </div>
+        <PlanChoice
+            v-if="plan?.onboarding_required && !vpn.enabled"
+            :plan="plan"
+            :busy="planBusy"
+            :error="planError"
+            @free="chooseFree"
+            @upgrade="openCheckout"
+        />
+        <template v-else>
+            <div class="center-switch-box">
+                <VSwitch :data-exhausted="dataExhausted" />
+            </div>
+            <PlanBalance
+                v-if="plan?.limit_bytes > 0"
+                :plan="plan"
+                :busy="planBusy"
+                :connected="vpn.enabled"
+                :error="planError"
+                @upgrade="openCheckout"
+            />
+            <p v-else-if="planError" class="plan-error" role="status">{{ planError }}</p>
+        </template>
 
         <div class="content-card column justify-between">
             <div class="server-picker column ga-xs">
@@ -56,17 +75,28 @@ import { getLatestDownloadUrl } from '../utils/download.js';
 import { detectDesktopEnvironment } from '../utils/platform.js';
 import { normalizeDomain } from '../utils/domain-policy';
 import { popupMessages } from '../i18n/popup';
+import { planMessages } from '../i18n/plans';
+import { sendBackgroundMessage } from '../utils/background-message';
 
 export default {
     components: {
         SiteRules: defineAsyncComponent(() => import('../components/SiteRules.vue')),
+        PlanChoice: defineAsyncComponent(() => import('../components/PlanChoice.vue')),
+        PlanBalance: defineAsyncComponent(() => import('../components/PlanBalance.vue')),
         VSelect, VSwitch, Options,
     },
 
     data() {
         return {
             vpn: useVpnStore(), t: popupMessages, isMobile: false, pickingLocation: false, site: '',
+            plan: null, planBusy: false, planError: '',
         };
+    },
+
+    computed: {
+        dataExhausted() {
+            return this.plan?.limit_bytes > 0 && !this.plan.unlimited_until && this.plan.used_bytes >= this.plan.limit_bytes;
+        },
     },
 
     async created() {
@@ -74,6 +104,11 @@ export default {
     },
 
     mounted() {
+        if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            this.refreshPlan();
+            this._planTimer = setInterval(this.refreshPlan, 15_000);
+            document.addEventListener('visibilitychange', this.refreshPlan);
+        }
         if (typeof chrome === 'undefined' || !chrome.tabs?.query) return;
         this.updateActiveTab();
         chrome.tabs.onActivated?.addListener(this.updateActiveTab);
@@ -81,6 +116,8 @@ export default {
     },
 
     beforeUnmount() {
+        clearInterval(this._planTimer);
+        document.removeEventListener('visibilitychange', this.refreshPlan);
         this._activeTabRequest = null;
         if (typeof chrome === 'undefined') return;
         chrome.tabs?.onActivated?.removeListener(this.updateActiveTab);
@@ -88,6 +125,43 @@ export default {
     },
 
     methods: {
+        async refreshPlan() {
+            if (document.hidden || this.planBusy || this._loadingPlan) return;
+            this._loadingPlan = true;
+            try {
+                this.plan = await sendBackgroundMessage({ type: 'getProxyPlan' });
+                this.planError = '';
+            } catch {
+                this.planError = planMessages.unavailable;
+            } finally {
+                this._loadingPlan = false;
+            }
+        },
+
+        async chooseFree() {
+            this.planBusy = true;
+            this.planError = '';
+            try {
+                this.plan = await sendBackgroundMessage({ type: 'chooseFreeProxyPlan' });
+            } catch {
+                this.planError = this.t.saveError;
+            } finally {
+                this.planBusy = false;
+            }
+        },
+
+        async openCheckout() {
+            this.planBusy = true;
+            this.planError = '';
+            try {
+                await sendBackgroundMessage({ type: 'openProxyCheckout' });
+            } catch {
+                this.planError = planMessages.checkoutUnavailable;
+            } finally {
+                this.planBusy = false;
+            }
+        },
+
         updateActiveTab() {
             const request = {};
             this._activeTabRequest = request;
@@ -124,6 +198,7 @@ export default {
 </script>
 
 <style scoped>
+.plan-error { margin: 0; font-size: .72rem; color: #991b1b; }
 .main-container {
   width: 100%;
   min-height: var(--popup-height);

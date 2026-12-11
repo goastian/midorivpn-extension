@@ -11,7 +11,8 @@
                     type="button"
                     class="btn-control row items-center justify-center"
                     :class="{ active: vpn.enabled }"
-                    :aria-disabled="connecting && !vpn.enabled"
+                    :aria-disabled="(connecting || dataExhausted) && !vpn.enabled"
+                    :disabled="dataExhausted && !vpn.enabled"
                     :aria-label="vpn.enabled ? t.disconnect : t.connect"
                     @click="enableproxy"
                 >
@@ -37,14 +38,17 @@ import useVpnStore from '../stores/useVpnStore';
 import { sendBackgroundMessage } from '../utils/background-message';
 import { hasRequiredVpnPermissions } from '../utils/permissions';
 import { popupMessages } from '../i18n/popup';
+import { planMessages } from '../i18n/plans';
 
 export default {
+    props: { dataExhausted: Boolean },
     data() {
         return { vpn: useVpnStore(), t: popupMessages, error: '', connecting: false, intent: 0 };
     },
 
     computed: {
         status() {
+            if (this.dataExhausted) return planMessages.exhausted;
             if (this.vpn.failoverPhase === 'connected') return this.t.connected;
             if (this.vpn.failoverPhase === 'retrying') return this.t.retrying;
             if (this.connecting || this.vpn.failoverPhase === 'connecting') return this.t.connecting;
@@ -54,7 +58,7 @@ export default {
 
     methods: {
         async enableproxy() {
-            if (this.connecting && !this.vpn.enabled) return;
+            if ((this.connecting || this.dataExhausted) && !this.vpn.enabled) return;
             const intent = ++this.intent;
             const disconnecting = this.vpn.enabled;
             this.error = '';

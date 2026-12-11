@@ -1,8 +1,9 @@
 <template>
     <section v-if="section" class="menu-pane">
         <button ref="back" type="button" class="text-action" @click="showSection('')">{{ t.back }}</button>
-        <h2>{{ section === 'rules' ? t.exclusions : t.settings }}</h2>
+        <h2>{{ section === 'rules' ? t.exclusions : section === 'privacy' ? privacy.section : t.settings }}</h2>
         <SiteRuleEditor v-if="section === 'rules'" :route-for="routeFor" />
+        <PrivacySettings v-else-if="section === 'privacy'" />
         <div v-else>
             <div class="field">
                 <label for="browser-startup">{{ t.startup }}</label>
@@ -47,6 +48,7 @@
         </div>
         <div class="menu-pane column">
             <button ref="rules" type="button" class="menu-item" @click="showSection('rules')">{{ t.exclusions }}</button>
+            <button ref="privacy" type="button" class="menu-item" @click="showSection('privacy')">{{ privacy.section }}</button>
             <button ref="settings" type="button" class="menu-item" @click="showSection('settings')">{{ t.settings }}</button>
             <button type="button" class="menu-item" @click="account">{{ t.manageAccount }}</button>
             <button type="button" class="menu-item logout" @click="logout">{{ t.logout }}</button>
@@ -56,17 +58,19 @@
 </template>
 
 <script>
+import { defineAsyncComponent } from 'vue';
 import SiteRuleEditor from './SiteRuleEditor.vue';
 import useVpnStore from '../stores/useVpnStore';
 import { popupMessages } from '../i18n/popup';
+import { privacyMessages } from '../i18n/privacy';
 import { sendBackgroundMessage } from '../utils/background-message';
 
 export default {
-    components: { SiteRuleEditor },
+    components: { SiteRuleEditor, PrivacySettings: defineAsyncComponent(() => import('./PrivacySettings.vue')) },
     props: { user: { type: Object, required: true } },
 
     data() {
-        return { vpn: useVpnStore(), t: popupMessages, section: '', savingPreferences: false, error: '', logoutError: '' };
+        return { vpn: useVpnStore(), t: popupMessages, privacy: privacyMessages, section: '', savingPreferences: false, error: '', logoutError: '' };
     },
 
     methods: {

@@ -15,10 +15,12 @@
     "alarms",
     "storage",
     "proxy",
+    "scripting",
     "tabs",
     "webRequest",
     "webNavigation"
   ],
+  "optional_permissions": ["cookies", "privacy"],
   "host_permissions": [
     "<all_urls>"
   ],

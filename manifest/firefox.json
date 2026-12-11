@@ -1,6 +1,6 @@
 {
   "manifest_version": 2,
-  "sidebar_action": { "default_title": "MidoriVPN", "default_panel": "panel.html" },
+  "sidebar_action": { "default_title": "MidoriVPN", "default_panel": "panel.html", "open_at_install": false },
   "background": {
     "scripts": ["background.js"],
     "persistent": false,

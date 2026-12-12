@@ -43,8 +43,9 @@ describe('proxy plan status', () => {
     });
 
     it('opens the official plans page or the public checkout for the MidoriVPN product', () => {
-        expect(proxyPlansURL('es', false)).toBe('https://vpn.astian.org/#pricing');
-        expect(proxyPlansURL('en', false)).toBe('https://vpn.astian.org/en/#pricing');
+        expect(proxyPlansURL('es', false)).toBe('https://vpn.astian.org/plans?lang=es');
+        expect(proxyPlansURL('en', false)).toBe('https://vpn.astian.org/plans?lang=en');
+        expect(proxyPlansURL('pt', false)).toBe('https://vpn.astian.org/plans?lang=en');
         expect(proxyPlansURL('es', true)).toBe('https://payments.astian.org/checkout?product=2&locale=es');
     });
 });

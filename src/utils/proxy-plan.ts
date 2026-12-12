@@ -7,7 +7,9 @@ export function proxyPlansURL(locale: string, directCheckout: boolean): string {
         url.searchParams.set('locale', locale);
         return url.href;
     }
-    return locale === 'es' ? 'https://vpn.astian.org/#pricing' : 'https://vpn.astian.org/en/#pricing';
+    const url = new URL('https://vpn.astian.org/plans');
+    url.searchParams.set('lang', locale === 'es' ? 'es' : 'en');
+    return url.href;
 }
 
 export function hasProxyUsage(plan?: ProxyPlan | null): plan is ProxyPlan & { limit_bytes: number; used_bytes: number } {

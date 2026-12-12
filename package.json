@@ -1,6 +1,6 @@
 {
   "name": "midorivpn-extension",
-  "version": "1.9.9.5",
+  "version": "1.9.9.6",
   "description": "",
   "main": "index.js",
   "packageManager": "npm@12.2.2",

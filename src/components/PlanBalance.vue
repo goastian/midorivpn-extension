@@ -23,11 +23,13 @@
         </dl>
         <p v-if="loading" role="status">{{ t.loading }}</p>
         <p v-else-if="!hasUsage && !error">{{ t.usageUnavailable }}</p>
-        <p v-else-if="deadline">{{ deadline }}</p>
         <p v-if="exhausted" class="exhausted">{{ t.exhausted }}</p>
         <p v-if="exhausted && enabled">{{ t.upgradeDisconnect }}</p>
         <p v-if="error" role="alert">{{ error }}</p>
-        <button class="checkout-link" type="button" :disabled="busy" @click="$emit('checkout')">{{ t.goToCheckout }}</button>
+        <div class="balance-footer">
+            <p v-if="!loading && deadline">{{ deadline }}</p>
+            <button class="checkout-link" type="button" :disabled="busy" @click="$emit('checkout')">{{ t.goToCheckout }}</button>
+        </div>
     </section>
 </template>
 
@@ -87,20 +89,42 @@ export default {
 </script>
 
 <style scoped>
-.data-plan { overflow: hidden; padding: .6rem .7rem; border-radius: .65rem; background: #14283f; color: #f8fafc; }
-.balance-row { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
-strong { display: block; font-size: .82rem; }
-.plan-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin: .55rem 0 .15rem; }
-.plan-metrics dt { color: #cbd5e1; font-size: .64rem; }
-.plan-metrics dd { margin: .09rem 0 0; font-size: .78rem; font-weight: 650; overflow-wrap: anywhere; }
-.exhausted { color: #fda4af; }
-progress { display: block; width: 100%; height: .22rem; margin: .45rem 0 0; border: 0; appearance: none; background: #334c64; }
-progress::-webkit-progress-bar { background: #334c64; }
-progress::-webkit-progress-value { background: #6ee7b7; }
-progress::-moz-progress-bar { background: #6ee7b7; }
-button { flex: none; min-height: 1.8rem; padding: .18rem .5rem; border: 1px solid #68829c; border-radius: .35rem; background: transparent; color: #fff; font-size: .7rem; font-weight: 650; }
-button:disabled { opacity: .65; }
-.checkout-link { padding: .2rem 0; margin-top: .2rem; border: 0; color: #bfdbfe; text-decoration: underline; }
-p { margin: .25rem 0 0; color: #cbd5e1; font-size: .67rem; }
-p.exhausted { color: #fda4af; }
+.data-plan {
+    display: grid;
+    gap: var(--plan-gap);
+    padding: var(--section-padding) .75rem;
+    border-radius: .625rem;
+    background: var(--primary);
+    color: var(--primary-ink);
+    line-height: 1.3;
+}
+.balance-row, .balance-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .125rem .5rem; }
+strong { flex: 1 1 5rem; min-width: 0; font-size: .8125rem; overflow-wrap: anywhere; }
+.plan-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
+.plan-metrics dt { font-size: .6875rem; overflow-wrap: anywhere; }
+.plan-metrics dd { margin-top: .1rem; font-size: .8125rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.exhausted, p[role="alert"] { color: #48101d; }
+progress {
+    display: block;
+    width: 100%;
+    height: .22rem;
+    border: 0;
+    border-radius: 1rem;
+    outline: 1px solid var(--primary-ink);
+    overflow: hidden;
+    appearance: none;
+    background: var(--accent-tint-strong);
+}
+progress::-webkit-progress-bar { background: var(--accent-tint-strong); }
+progress::-webkit-progress-value { background: var(--primary-ink); }
+progress::-moz-progress-bar { background: var(--primary-ink); }
+button { min-height: 26px; padding: .125rem .375rem; border: 1px solid currentColor; border-radius: .35rem; background: var(--accent-tint-strong); color: inherit; font-size: .75rem; font-weight: 650; }
+button:hover:not(:disabled) { background: var(--bg-main); }
+button:focus-visible { outline-color: currentColor; }
+.checkout-link { padding-inline: .125rem; border-color: transparent; background: transparent; text-decoration: underline; text-align: start; }
+p { font-size: .75rem; }
+
+@media (pointer: coarse) {
+    button { min-height: 36px; }
+}
 </style>

@@ -6,7 +6,7 @@
                     <slot name="icon">
                         <span v-if="notification?.notification.type === 'success'">✅</span>
                         <span v-else-if="notification?.notification.type === 'error'">❌</span>
-                        <span v-else-if="notification?.notification.type === 'info'">ℹ️</span>
+                        <span v-else-if="notification?.notification.type === 'info'" aria-hidden="true">ⓘ</span>
                         <span v-else>🔔</span>
                     </slot>
                 </div>
@@ -70,8 +70,9 @@ export default {
 }
 
 .notification.info {
-  border-left: 5px solid #2196f3;
-  background-color: #e8f0fe;
+  border-left: 5px solid var(--primary);
+  background-color: var(--accent-tint);
+  color: var(--accent-ink);
 }
 
 .icon {

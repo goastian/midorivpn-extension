@@ -12,17 +12,19 @@
         >
             <span class="country-flag" aria-hidden="true">
                 <template v-if="flag">{{ flag }}</template>
-                <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.7">
+                <svg v-else width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
                     <circle cx="12" cy="12" r="9" />
                     <path d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18Z" />
                 </svg>
             </span>
             <span class="selector-info">
-                <span class="selector-label">{{ shown.name }}</span>
-                <small v-if="shown.hint" class="selection-hint">{{ shown.hint }}</small>
+                <small class="selector-caption">{{ t.location }}</small>
+                <span class="selector-value">
+                    <span class="selector-label">{{ shown.name }}</span><small v-if="shown.hint" class="selection-hint">{{ shown.hint }}</small>
+                </span>
             </span>
-            <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+            <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
             </svg>
         </button>
 
@@ -157,46 +159,40 @@ export default {
     display: flex;
     align-items: center;
     width: 100%;
-    min-height: 60px;
-    padding: .65rem .85rem;
-    border: 1px solid #E2E8F0;
-    border-radius: .7rem;
-    background-color: #FFFFFF;
-    cursor: pointer;
-    gap: .65rem;
+    min-height: 48px;
+    padding: var(--section-padding) .75rem;
+    border: 1px solid var(--border-color);
+    border-radius: .625rem;
+    background: var(--card-bg);
+    color: var(--text-main);
+    gap: .625rem;
     text-align: start;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-    transition: all .2s ease;
 }
 
 .selector-btn:hover {
-    border-color: #0EA5E9;
-    box-shadow: 0 3px 8px rgba(14, 165, 233, 0.12);
+    border-color: var(--border-strong);
+    background: var(--accent-tint);
 }
 
 .selector-info {
     display: flex;
     flex-direction: column;
-    gap: .18rem;
+    gap: .1rem;
     flex: 1;
     min-width: 0;
 }
 
-.selector-label {
-    font-size: .95rem;
-    color: #0F172A;
-    font-weight: 600;
+.selector-value {
+    font-size: .8125rem;
+    line-height: 1.3;
     overflow-wrap: anywhere;
 }
 
+.selector-label { font-weight: 650; }
+
 .chevron {
     flex-shrink: 0;
-    color: #94A3B8;
-    transition: transform .2s ease, color .2s ease;
-}
-
-.selector-btn:hover .chevron {
-    color: #0EA5E9;
+    color: var(--accent-ink);
 }
 
 .selector.is-picking, .selector-menu {
@@ -210,8 +206,8 @@ export default {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: .35rem .85rem;
-    padding: .1rem 0 .8rem;
+    gap: .25rem .625rem;
+    padding-bottom: .375rem;
 }
 
 .picker-heading button {
@@ -222,13 +218,18 @@ export default {
     font-size: .84rem;
 }
 
-.picker-heading h2 { font-size: 1rem; line-height: 1.25; }
+.picker-heading h2 { font-size: .9375rem; line-height: 1.25; }
 
-.selection-hint {
-    color: #475569;
-    font-size: .78rem;
-    overflow-wrap: anywhere;
+.selector-caption, .selection-hint {
+    color: var(--text-muted);
+    font-size: .75rem;
 }
 
+.selection-hint::before { content: ' · '; }
+
 .location-warning { margin-top: .4rem; font-size: .8rem; color: #854d0e; }
+
+@media (pointer: coarse) {
+    .picker-heading button { min-height: 44px; }
+}
 </style>

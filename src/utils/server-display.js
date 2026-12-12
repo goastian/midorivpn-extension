@@ -5,7 +5,9 @@ export function serverDisplay(server, country = regionName(countryCode(server.co
     const city = typeof server.location === 'string' ? server.location.trim() : '';
     const node = typeof server.name === 'string' ? server.name.trim() : '';
     const name = city || node || country || server.id;
-    const hint = [...new Set([country, node])].filter((value) => value && value !== name).join(' · ');
+    const displayedRegion = (city || node || country).split(',').at(-1).trim();
+    const regionHint = displayedRegion.toLocaleLowerCase() === country.toLocaleLowerCase() ? '' : country;
+    const hint = [...new Set([regionHint, node])].filter((value) => value && value !== name).join(' · ');
     return { name, hint };
 }
 

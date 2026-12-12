@@ -70,13 +70,14 @@ export default {
     align-items: center;
     justify-content: space-between;
     gap: .25rem .6rem;
-    padding: .45rem .15rem;
-    font-size: .8rem;
+    padding: .25rem .25rem .125rem;
+    font-size: .75rem;
+    line-height: 1.35;
 }
-.site-summary { min-width: 0; flex: 1; color: #475569; }
+.site-summary { min-width: 0; flex: 1; color: var(--text-muted); }
 .site-domain {
     display: block;
-    color: #1e293b;
+    color: var(--text-main);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -84,4 +85,9 @@ export default {
 }
 .site-route { display: block; overflow-wrap: anywhere; }
 .site-row .error { flex: 1 0 100%; }
+.site-row .error:empty { display: none; }
+
+@media (pointer: coarse) {
+    .site-row button { min-height: 36px; }
+}
 </style>

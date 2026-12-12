@@ -111,6 +111,6 @@ export default {
 <style scoped>
 form, .option-label { margin-bottom: .35rem; }
 .rule-list { list-style: none; }
-.rule-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; border-top: 1px solid #e2e8f0; padding: .3rem 0; }
+.rule-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem; border-top: 1px solid var(--border-color); padding: .3rem 0; }
 .rule-list p { margin: 0; }
 </style>

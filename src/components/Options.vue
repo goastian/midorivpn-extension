@@ -93,9 +93,9 @@ export default {
 .menu-btn {
     width: 32px;
     height: 32px;
-    border: 1px solid #E2E8F0;
-    background-color: #F8FAFC;
-    color: #475569;
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-main);
+    color: var(--accent-ink);
     border-radius: 50%;
     cursor: pointer;
     display: flex;
@@ -106,17 +106,16 @@ export default {
 
 .menu-btn:hover,
 .menu-btn.active {
-    background-color: #F1F5F9;
-    color: #0F172A;
-    border-color: #CBD5E1;
+    background-color: var(--accent-tint);
+    border-color: var(--border-strong);
 }
 
 .avatar-circle {
     width: 100%;
     height: 100%;
     border-radius: 50%;
-    background: linear-gradient(135deg, #0EA5E9 0%, #0284C7 100%);
-    color: white;
+    background: var(--primary);
+    color: var(--primary-ink);
     font-size: .78rem;
     font-weight: 700;
     display: flex;
@@ -129,12 +128,17 @@ export default {
     inset-block-start: calc(100% + .35rem);
     inset-inline-end: 0;
     width: min(250px, calc(100vw - 1.25rem));
-    max-height: max(7rem, calc(100dvh - 4rem));
+    max-height: max(4rem, calc(100dvh - 3.25rem));
     overflow: auto;
     background: white;
-    border: 1px solid #e2e8f0;
+    border: 1px solid var(--border-color);
     border-radius: .75rem;
-    box-shadow: 0 16px 36px rgb(15 23 42 / .18);
+    box-shadow: 0 16px 36px rgb(5 41 29 / .18);
     z-index: 2;
+}
+
+@media (pointer: coarse) {
+    .menu-btn { width: 44px; height: 44px; }
+    .dialog { max-height: max(4rem, calc(100dvh - 4rem)); }
 }
 </style>

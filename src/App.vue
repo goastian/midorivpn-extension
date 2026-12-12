@@ -114,18 +114,8 @@ export default {
 <style scoped>
 .containerApp {
   position: relative;
-  width: 100%;
-  min-height: 100%;
 }
 
-@media screen and (min-width: 360px) and (pointer: coarse) {
-  .containerApp {
-    width: 100%;
-    min-width: 0;
-    height: auto;
-    min-height: min(var(--popup-height), 100dvh);
-  }
-}
 .containerApp.is-hidden :deep(*) {
   animation-play-state: paused !important;
 }

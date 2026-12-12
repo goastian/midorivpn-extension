@@ -109,23 +109,43 @@ describe('proxy routing controls', () => {
     }
   });
 
+  it('shows the country once when it is already part of the connected location', () => {
+    const pinia = createPinia();
+    useVpnStore(pinia).applyFailoverStatus({
+      enabled: true, phase: 'connected',
+      activeServer: { id: 'us-1', name: 'Boston, United States', location: 'Boston, United States', country_code: 'US' },
+    });
+    const wrapper = mount(Select, { global: { plugins: [pinia] } });
+    try {
+      const trigger = wrapper.get('button[aria-controls="location-picker"]');
+      expect(trigger.get('.selector-value').text()).toBe('Boston, United States');
+      expect(trigger.attributes('aria-label')).toBe('Change location · Effective location · Boston, United States');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('keeps the connection and location controls on the home view and opens startup settings from the account menu', async () => {
     vi.stubGlobal('chrome', { runtime: { sendMessage: vi.fn((_message, callback) => {
       callback({ success: true, data: { servers: [] } });
     }) } });
     const wrapper = mount(Main, { attachTo: document.body, global: { plugins: [createPinia()] } });
     try {
-      expect(wrapper.get('button[aria-label="Connect"]').exists()).toBe(true);
+      const connect = wrapper.findAll('button').find((button) => button.text() === 'Connect');
+      expect(connect.isVisible()).toBe(true);
       await wrapper.get('button[aria-controls="location-picker"]').trigger('click');
       expect(wrapper.classes()).toContain('is-picking');
+      expect(connect.isVisible()).toBe(false);
       const picker = wrapper.get('#location-picker');
       expect(picker.isVisible()).toBe(true);
       await picker.get('button').trigger('click');
       expect(wrapper.classes()).not.toContain('is-picking');
+      expect(connect.isVisible()).toBe(true);
       expect(wrapper.find('#browser-startup').exists()).toBe(false);
       const account = wrapper.get('button[aria-label="Account and settings"]');
       await account.trigger('click');
       await vi.waitFor(() => expect(wrapper.text()).toContain('Browser settings'));
+      expect(wrapper.text()).toContain('Download Midori VPN for desktop');
       const settings = wrapper.findAll('button').find((button) => button.text() === 'Browser settings');
       await settings.trigger('click');
       expect(wrapper.get('#browser-startup').element.value).toBe('resume');

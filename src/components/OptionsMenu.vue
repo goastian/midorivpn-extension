@@ -51,6 +51,7 @@
             <button ref="privacy" type="button" class="menu-item" @click="showSection('privacy')">{{ privacy.section }}</button>
             <button ref="settings" type="button" class="menu-item" @click="showSection('settings')">{{ t.settings }}</button>
             <button type="button" class="menu-item" @click="account">{{ t.manageAccount }}</button>
+            <button v-if="showDesktopDownload" type="button" class="menu-item" @click="openDesktop">{{ t.downloadDesktop }}</button>
             <button type="button" class="menu-item logout" @click="logout">{{ t.logout }}</button>
             <p class="error" role="alert">{{ logoutError }}</p>
         </div>
@@ -64,6 +65,8 @@ import useVpnStore from '../stores/useVpnStore';
 import { popupMessages } from '../i18n/popup';
 import { privacyMessages } from '../i18n/privacy';
 import { sendBackgroundMessage } from '../utils/background-message';
+import { getLatestDownloadUrl } from '../utils/download';
+import { detectMobile } from '../utils/platform';
 
 export default {
     components: { SiteRuleEditor, PrivacySettings: defineAsyncComponent(() => import('./PrivacySettings.vue')) },
@@ -71,6 +74,12 @@ export default {
 
     data() {
         return { vpn: useVpnStore(), t: popupMessages, privacy: privacyMessages, section: '', savingPreferences: false, error: '', logoutError: '' };
+    },
+
+    computed: {
+        showDesktopDownload() {
+            return !detectMobile(navigator.userAgent, navigator.maxTouchPoints);
+        },
     },
 
     methods: {
@@ -104,6 +113,11 @@ export default {
             if (url) chrome.tabs.create({ url }, () => window.close());
         },
 
+        async openDesktop() {
+            const url = await getLatestDownloadUrl();
+            chrome.tabs.create({ url }, () => window.close());
+        },
+
         async logout() {
             this.logoutError = '';
             try {
@@ -126,8 +140,8 @@ export default {
 .profile {
     display: grid;
     gap: .15rem;
-    background: #f8fafc;
-    border-bottom: 1px solid #e2e8f0;
+    background: var(--bg-main);
+    border-bottom: 1px solid var(--border-color);
 }
 .menu-pane h2 { margin: .2rem 0; font-size: .9rem; }
 .menu-item {
@@ -136,10 +150,10 @@ export default {
     border: 0;
     border-radius: .4rem;
     background: white;
-    color: #1e293b;
+    color: var(--text-main);
     font-weight: 600;
     text-align: start;
 }
-.menu-item:hover { background: #f0f9ff; }
+.menu-item:hover { background: var(--accent-tint); }
 .logout { color: #9f1239; }
 </style>

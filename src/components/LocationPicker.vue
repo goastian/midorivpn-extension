@@ -155,17 +155,17 @@ export default {
     flex: 1;
     flex-direction: column;
     min-height: 0;
-    gap: .65rem;
+    gap: .375rem;
     font-size: .86rem;
 }
 
 .picker-search input {
     width: 100%;
     min-width: 0;
-    min-height: 44px;
-    padding: .55rem .7rem;
+    min-height: 38px;
+    padding: .375rem .625rem;
     color: inherit;
-    border: 1px solid #94a3b8;
+    border: 1px solid var(--border-strong);
     border-radius: .55rem;
     background: #fff;
 }
@@ -178,26 +178,26 @@ export default {
     gap: .25rem .6rem;
 }
 
-.picker-toolbar button { min-height: 32px; }
+.picker-toolbar button { min-height: 28px; }
 .catalog-status:empty, .picker-content .error:empty { display: none; }
 
 .location-list {
     flex: 1;
-    min-height: 0;
+    min-height: 3rem;
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: thin;
-    scrollbar-color: #94a3b8 transparent;
+    scrollbar-color: var(--border-strong) transparent;
     list-style: none;
-    border-top: 1px solid #e2e8f0;
+    border-top: 1px solid var(--border-color);
 }
 
 .location-list li {
     display: flex;
     align-items: center;
-    gap: .4rem;
-    padding: .25rem .15rem;
-    border-bottom: 1px solid #e2e8f0;
+    gap: .25rem;
+    padding: .125rem .15rem;
+    border-bottom: 1px solid var(--border-color);
 }
 
 .location-choice {
@@ -206,39 +206,47 @@ export default {
     gap: .55rem;
     flex: 1;
     min-width: 0;
-    min-height: 50px;
-    padding: .55rem .6rem;
+    min-height: 40px;
+    padding: .25rem .5rem;
     border: 0;
     border-radius: .45rem;
     background: transparent;
-    color: #0f172a;
+    color: var(--text-main);
     text-align: start;
-    font-size: .92rem;
+    font-size: .8125rem;
     overflow-wrap: anywhere;
 }
 
 .location-text { min-width: 0; }
 .location-choice strong { font-weight: 650; }
-.location-choice small { display: block; margin-top: .25rem; color: #475569; font-size: .79rem; }
-.location-choice:hover, .location-favorite:hover { background: #f1f5f9; }
-.location-choice[aria-current="true"] { background: #eaf6fe; color: #075985; }
+.location-choice small { display: block; margin-top: .1rem; color: var(--text-muted); font-size: .75rem; }
+.location-choice:hover, .location-favorite:hover { background: var(--accent-tint); }
+.location-choice[aria-current="true"] { background: var(--accent-tint-strong); color: var(--accent-ink); }
 .location-choice:focus-visible, .location-favorite:focus-visible { outline-offset: -2px; }
 
 .location-favorite {
-    flex: 0 0 44px;
-    min-height: 44px;
-    color: #075985;
+    flex: 0 0 36px;
+    min-height: 36px;
+    color: var(--accent-ink);
     border: 0;
     border-radius: .45rem;
     background: transparent;
     font-size: 1.22rem;
 }
 
-@media (max-width: 240px), (max-height: 350px) {
-    .location-list { overflow-y: visible; }
+@media (max-height: 220px) {
+    .location-list { max-height: 8rem; }
 }
 @media (max-width: 240px) {
     .location-choice { gap: .35rem; padding-inline: .4rem; }
     .location-choice .country-flag { width: 24px; height: 24px; font-size: .95rem; }
+}
+
+@media (pointer: coarse) {
+    .picker-search input,
+    .picker-toolbar button,
+    .location-choice,
+    .location-favorite { min-height: 44px; }
+    .location-favorite { flex-basis: 44px; }
 }
 </style>

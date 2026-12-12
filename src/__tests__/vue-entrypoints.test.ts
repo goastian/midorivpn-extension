@@ -28,7 +28,7 @@ describe('popup entry views', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: 'VSelect' }).exists()).toBe(true)
-    expect(wrapper.text()).toContain('Midori VPN Desktop')
+    expect(wrapper.findComponent({ name: 'VSwitch' }).exists()).toBe(true)
   })
 })
 

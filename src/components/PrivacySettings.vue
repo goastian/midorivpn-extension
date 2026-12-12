@@ -103,9 +103,9 @@ export default {
 </script>
 
 <style scoped>
-.privacy-help { margin: .3rem 0 .65rem; color: #475569; }
+.privacy-help { margin: .3rem 0 .65rem; color: var(--text-muted); }
 .privacy-list { display: grid; gap: .5rem; list-style: none; padding: 0; margin: 0; }
-.privacy-card { border: 1px solid #e2e8f0; border-radius: .55rem; overflow: hidden; }
+.privacy-card { border: 1px solid var(--border-color); border-radius: .55rem; overflow: hidden; }
 .privacy-switch {
     display: flex;
     align-items: center;
@@ -113,8 +113,8 @@ export default {
     gap: .5rem;
     min-height: 2.4rem;
     padding: .35rem .55rem;
-    background: #f1f5f9;
-    color: #17283d;
+    background: var(--accent-tint);
+    color: var(--text-main);
     font-weight: 650;
     cursor: pointer;
 }
@@ -125,7 +125,7 @@ export default {
     flex: 0 0 2rem;
     height: 1.15rem;
     margin: 0;
-    border: 1px solid #64748b;
+    border: 1px solid var(--border-strong);
     border-radius: 1rem;
     background: #fff;
     cursor: inherit;
@@ -137,13 +137,12 @@ export default {
     height: .75rem;
     margin: 0 .15rem;
     border-radius: 50%;
-    background: #475569;
+    background: var(--text-muted);
 }
-.privacy-switch input:checked { background: #0369a1; border-color: #0369a1; justify-content: end; }
+.privacy-switch input:checked { background: var(--accent-ink); border-color: var(--accent-ink); justify-content: end; }
 .privacy-switch input:checked::before { background: #fff; }
-.privacy-switch input:focus-visible { outline: 2px solid #075985; outline-offset: 2px; }
 .privacy-switch input:disabled { opacity: .6; }
-.privacy-description { padding: .4rem .55rem; color: #475569; line-height: 1.35; }
+.privacy-description { padding: .4rem .55rem; color: var(--text-muted); line-height: 1.35; }
 .privacy-description p { margin: 0; }
 .privacy-description p + p { margin-top: .3rem; }
 .privacy-description [role="status"] { font-weight: 600; }

@@ -1,33 +1,29 @@
 <template>
     <div class="container-control">
-        <div class="status-pill row items-center ga-xs" :class="{ active: vpn.failoverPhase === 'connected' }" role="status">
-            <span class="pulse-dot" aria-hidden="true"></span>
+        <div class="connection-status row items-center ga-sm" :class="{ active: vpn.failoverPhase === 'connected' && !dataExhausted }" role="status">
+            <span class="status-dot" aria-hidden="true"></span>
             <span>{{ status }}</span>
         </div>
 
-        <div class="control-wrapper">
-            <div class="control-socket">
-                <button
-                    type="button"
-                    class="btn-control row items-center justify-center"
-                    :class="{ active: vpn.enabled }"
-                    :aria-disabled="(connecting || dataExhausted) && !vpn.enabled"
-                    :disabled="dataExhausted && !vpn.enabled"
-                    :aria-label="vpn.enabled ? t.disconnect : t.connect"
-                    @click="enableproxy"
-                >
-                    <svg v-if="connecting" class="spinner" aria-hidden="true" width="36" height="36" viewBox="0 0 24 24" fill="none">
-                        <circle cx="12" cy="12" r="10" stroke="rgba(255,255,255,0.3)" stroke-width="2.5" />
-                        <path d="M12 2a10 10 0 0 1 10 10" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
-                    </svg>
-                    <!-- Lucide power icon (MIT) -->
-                    <svg v-else class="power-icon" width="34" height="34" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                        <path d="M12 3v9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-                        <path d="M6.5 5.5a8 8 0 1 0 11 0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-                    </svg>
-                </button>
-            </div>
-        </div>
+        <button
+            type="button"
+            class="btn-control row items-center justify-center ga-xs"
+            :class="{ active: vpn.enabled }"
+            :aria-disabled="(connecting || dataExhausted) && !vpn.enabled"
+            :disabled="dataExhausted && !vpn.enabled"
+            @click="enableproxy"
+        >
+            <svg v-if="connecting" class="spinner" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="10" stroke="currentColor" opacity=".35" stroke-width="2.5" />
+                <path d="M12 2a10 10 0 0 1 10 10" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" />
+            </svg>
+            <!-- Lucide power icon (MIT) -->
+            <svg v-else width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 3v9" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+                <path d="M6.5 5.5a8 8 0 1 0 11 0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+            </svg>
+            {{ vpn.enabled ? t.disconnect : t.connect }}
+        </button>
 
         <p class="permission-error" role="alert">{{ error }}</p>
     </div>
@@ -86,103 +82,65 @@ export default {
 <style scoped>
 .container-control {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
     align-items: center;
-    gap: .25rem;
+    justify-content: space-between;
+    gap: .375rem;
+    padding: var(--section-padding) .5rem var(--section-padding) .75rem;
+    border: 1px solid var(--border-color);
+    border-radius: .625rem;
+    background: var(--card-bg);
 }
 
-.status-pill {
-    max-width: 100%;
-    text-align: center;
-    background: #FFFFFF;
-    color: #64748B;
-    border: 1px solid #E2E8F0;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
-    border-radius: 999px;
-    padding: .25rem .75rem;
-    font-size: .72rem;
-    font-weight: 600;
-    letter-spacing: .02em;
-    text-transform: uppercase;
-    transition: all .25s ease;
+.connection-status {
+    flex: 1 1 6rem;
+    min-width: 0;
+    color: var(--text-muted);
+    font-size: .8125rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
 }
 
-.status-pill.active {
-    background: #ECFDF5;
-    color: #059669;
-    border-color: #A7F3D0;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.15);
+.connection-status.active {
+    color: var(--accent-ink);
 }
 
-.pulse-dot {
-    width: 6px;
-    height: 6px;
+.status-dot {
+    flex: none;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
-    background-color: #94A3B8;
-    display: inline-block;
+    background: var(--border-strong);
 }
 
-.status-pill.active .pulse-dot {
-    background-color: #10B981;
-    box-shadow: 0 0 8px #10B981;
-}
-
-.control-wrapper {
-    position: relative;
-    width: min(128px, 100%);
-    aspect-ratio: 1;
-}
-
-.control-socket {
-    width: 100%;
-    height: 100%;
-    border-radius: 50%;
-    background-color: #F8FAFC;
-    border: 4px solid #FFFFFF;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
-    padding: .5rem;
-    position: relative;
-    z-index: 2;
+.connection-status.active .status-dot {
+    background: var(--accent-ink);
 }
 
 .btn-control {
-    width: 100%;
-    height: 100%;
-    background: linear-gradient(135deg, #FB7185 0%, #E11D48 100%);
-    border-radius: 50%;
-    border: none;
-    box-shadow: 0 6px 16px rgba(225, 29, 72, 0.32), inset 0 2px 4px rgba(255, 255, 255, 0.25);
-    color: white;
-    cursor: pointer;
-    transition: all .25s cubic-bezier(0.4, 0, 0.2, 1);
+    min-height: 40px;
+    max-width: 100%;
+    margin-inline-start: auto;
+    padding: .25rem .625rem;
+    border: 1px solid transparent;
+    border-radius: .45rem;
+    background: var(--primary);
+    color: var(--primary-ink);
+    font-size: .8125rem;
+    font-weight: 650;
 }
 
-.btn-control:hover:not(:disabled) {
-    transform: scale(1.03);
-    box-shadow: 0 8px 22px rgba(225, 29, 72, 0.45), inset 0 2px 4px rgba(255, 255, 255, 0.3);
-}
-
-.btn-control:active:not(:disabled) {
-    transform: scale(0.96);
-}
+.btn-control svg { flex: none; }
+.btn-control:hover:not([aria-disabled="true"]) { background: var(--primary-hover); }
 
 .btn-control.active {
-    background: linear-gradient(135deg, #10B981 0%, #047857 100%);
-    box-shadow: 0 6px 20px rgba(16, 185, 129, 0.45), inset 0 2px 4px rgba(255, 255, 255, 0.35);
+    border-color: var(--border-strong);
+    background: var(--bg-main);
+    color: var(--accent-ink);
 }
 
-.btn-control.active:hover:not(:disabled) {
-    transform: scale(1.03);
-    box-shadow: 0 8px 26px rgba(16, 185, 129, 0.55), inset 0 2px 4px rgba(255, 255, 255, 0.4);
-}
-
-.power-icon {
-    transition: transform .3s ease;
-}
-
-.btn-control:hover .power-icon {
-    transform: rotate(6deg);
-}
+.btn-control.active:hover { background: var(--accent-tint); }
+.btn-control:active:not([aria-disabled="true"]) { transform: translateY(1px); }
 
 .spinner {
     @media (prefers-reduced-motion: no-preference) {
@@ -199,9 +157,8 @@ export default {
 }
 
 .permission-error:not(:empty) {
-    width: min(240px, 100%);
-    margin: 0;
-    color: #E11D48;
+    flex: 1 0 100%;
+    color: #9f1239;
     background: #FFF1F2;
     border: 1px solid #FECDD3;
     border-radius: .4rem;
@@ -209,12 +166,9 @@ export default {
     font-size: .7rem;
     font-weight: 600;
     line-height: 1.25;
-    text-align: center;
 }
 
-@media screen and (min-width: 360px) and (pointer: coarse) {
-    .control-wrapper {
-        width: min(112px, 100%);
-    }
+@media (pointer: coarse) {
+    .btn-control { min-height: 44px; }
 }
 </style>

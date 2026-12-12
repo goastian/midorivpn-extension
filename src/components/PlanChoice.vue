@@ -25,11 +25,13 @@ export default {
 </script>
 
 <style scoped>
-.plan-choice { display: grid; gap: .4rem; padding: .6rem .7rem; border: 1px solid #d8e2ed; border-radius: .65rem; }
-h2 { margin: 0; font-size: .95rem; color: #14283f; }
+.plan-choice { display: grid; gap: .4rem; padding: .6rem .7rem; border: 1px solid var(--border-color); border-radius: .65rem; }
+h2 { margin: 0; font-size: .95rem; }
 .choice-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; }
-p { margin: 0; color: #475569; font-size: .77rem; }
-button { min-height: 2rem; padding: .25rem; border: 1px solid #075985; border-radius: .4rem; background: #fff; color: #075985; font-size: .74rem; font-weight: 650; }
-.choose-free { color: #fff; background: #075985; }
+p { margin: 0; color: var(--text-muted); font-size: .77rem; }
+button { min-height: 2rem; padding: .25rem; border: 1px solid var(--accent-ink); border-radius: .4rem; background: var(--card-bg); color: var(--accent-ink); font-size: .74rem; font-weight: 650; }
+button:hover:not(:disabled) { background: var(--accent-tint); }
+.choose-free { color: var(--primary-ink); background: var(--primary); }
+.choose-free:hover:not(:disabled) { background: var(--primary-hover); }
 button:disabled { opacity: .6; }
 </style>

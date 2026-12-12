@@ -55,6 +55,7 @@ describe('proxy routing controls', () => {
       expect(wrapper.find('#location-search').exists()).toBe(false);
       await trigger.trigger('click');
       expect(vpn.loadServers).toHaveBeenCalledWith(true);
+      expect(wrapper.get('#location-search').isVisible()).toBe(true);
       await vi.waitFor(() => expect(document.activeElement?.id).toBe('location-search'));
       await wrapper.get('#location-search').trigger('keydown', { key: 'Escape' });
       expect(document.activeElement).toBe(trigger.element);

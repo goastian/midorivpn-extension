@@ -5,6 +5,7 @@
             <button v-if="showUpgrade" type="button" :disabled="busy" @click="$emit('upgrade')">{{ t.upgrade }}</button>
         </div>
         <progress v-if="hasUsage && !unlimited" :value="plan.used_bytes" :max="plan.limit_bytes" :aria-label="t.used"></progress>
+        <div v-else-if="loading" class="balance-track" aria-hidden="true"></div>
         <dl class="plan-metrics">
             <div>
                 <dt>{{ t.used }}</dt>
@@ -21,13 +22,13 @@
                 <dd>{{ speed }}</dd>
             </div>
         </dl>
-        <p v-if="loading" role="status">{{ t.loading }}</p>
-        <p v-else-if="!hasUsage && !error">{{ t.usageUnavailable }}</p>
+        <p v-if="!loading && !hasUsage && !error">{{ t.usageUnavailable }}</p>
         <p v-if="exhausted" class="exhausted">{{ t.exhausted }}</p>
         <p v-if="exhausted && enabled">{{ t.upgradeDisconnect }}</p>
         <p v-if="error" role="alert">{{ error }}</p>
         <div class="balance-footer">
-            <p v-if="!loading && deadline">{{ deadline }}</p>
+            <p v-if="loading" role="status">{{ t.loading }}</p>
+            <p v-else-if="deadline">{{ deadline }}</p>
             <button class="checkout-link" type="button" :disabled="busy" @click="$emit('checkout')">{{ t.goToCheckout }}</button>
         </div>
     </section>
@@ -104,7 +105,7 @@ strong { flex: 1 1 5rem; min-width: 0; font-size: .8125rem; overflow-wrap: anywh
 .plan-metrics dt { font-size: .6875rem; overflow-wrap: anywhere; }
 .plan-metrics dd { margin-top: .1rem; font-size: .8125rem; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .exhausted, p[role="alert"] { color: #48101d; }
-progress {
+progress, .balance-track {
     display: block;
     width: 100%;
     height: .22rem;

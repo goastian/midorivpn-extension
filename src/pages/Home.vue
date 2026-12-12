@@ -62,7 +62,7 @@ export default {
 
 <style scoped>
 .home-container {
-    min-height: 15.5rem;
+    min-height: var(--popup-startup-height);
     justify-content: space-between;
     gap: 1.25rem;
     padding: 1.375rem 1.25rem 1.25rem;

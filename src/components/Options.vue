@@ -19,9 +19,7 @@
             </svg>
         </button>
 
-        <div v-if="show" class="dialog">
-            <OptionsMenu :user="user" />
-        </div>
+        <OptionsMenu v-if="show" class="dialog" :user="user" />
     </div>
 </template>
 
@@ -84,6 +82,7 @@ export default {
 
 <style scoped>
 .container-options {
+    --menu-button-size: max(32px, var(--touch-target-size));
     height: 100%;
     position: relative;
     display: flex;
@@ -91,8 +90,8 @@ export default {
 }
 
 .menu-btn {
-    width: 32px;
-    height: 32px;
+    width: var(--menu-button-size);
+    height: var(--menu-button-size);
     border: 1px solid var(--border-color);
     background-color: var(--bg-main);
     color: var(--accent-ink);
@@ -128,7 +127,7 @@ export default {
     inset-block-start: calc(100% + .35rem);
     inset-inline-end: 0;
     width: min(250px, calc(100vw - 1.25rem));
-    max-height: max(4rem, calc(100dvh - 3.25rem));
+    max-height: max(4rem, calc(100dvh - var(--menu-button-size) - 1.25rem));
     overflow: auto;
     background: white;
     border: 1px solid var(--border-color);
@@ -137,8 +136,4 @@ export default {
     z-index: 2;
 }
 
-@media (pointer: coarse) {
-    .menu-btn { width: 44px; height: 44px; }
-    .dialog { max-height: max(4rem, calc(100dvh - 4rem)); }
-}
 </style>

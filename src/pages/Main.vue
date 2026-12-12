@@ -35,10 +35,12 @@
 </template>
 
 <script>
-import { defineAsyncComponent } from 'vue';
 import VSelect from '../components/Select.vue';
 import VSwitch from '../components/Switch.vue';
 import Options from '../components/Options.vue';
+import SiteRules from '../components/SiteRules.vue';
+import PlanChoice from '../components/PlanChoice.vue';
+import PlanBalance from '../components/PlanBalance.vue';
 import useVpnStore from '../stores/useVpnStore';
 import { normalizeDomain } from '../utils/domain-policy';
 import { popupMessages } from '../i18n/popup';
@@ -47,12 +49,9 @@ import { sendBackgroundMessage } from '../utils/background-message';
 import { hasProxyUsage, proxyTrafficRate, proxyTrafficSample } from '../utils/proxy-plan';
 
 export default {
-    components: {
-        SiteRules: defineAsyncComponent(() => import('../components/SiteRules.vue')),
-        PlanChoice: defineAsyncComponent(() => import('../components/PlanChoice.vue')),
-        PlanBalance: defineAsyncComponent(() => import('../components/PlanBalance.vue')),
-        VSelect, VSwitch, Options,
-    },
+    components: { SiteRules, PlanChoice, PlanBalance, VSelect, VSwitch, Options },
+
+    emits: ['ready'],
 
     data() {
         return {
@@ -78,7 +77,10 @@ export default {
             this.startPlanPolling();
             document.addEventListener('visibilitychange', this.planVisibilityChanged);
         }
-        if (typeof chrome === 'undefined' || !chrome.tabs?.query) return;
+        if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
+            this.$emit('ready');
+            return;
+        }
         this.updateActiveTab();
         chrome.tabs.onActivated?.addListener(this.updateActiveTab);
         chrome.tabs.onUpdated?.addListener(this.updateTabUrl);
@@ -168,6 +170,7 @@ export default {
                 this._activeTabId = tab?.id;
                 this.vpn.privateWindow = !!chrome.extension?.inIncognitoContext || tab?.incognito !== false;
                 this.setSite(tab?.url);
+                this.$emit('ready');
             });
         },
 

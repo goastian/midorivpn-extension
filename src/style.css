@@ -8,6 +8,8 @@
 
 :root {
   --popup-width: 340px;
+  --popup-startup-height: 15.5rem;
+  --touch-target-size: 0px;
   --primary: #03a66a;
   --primary-hover: #1eb67c;
   --primary-ink: #05291d;
@@ -26,15 +28,14 @@
 html {
   width: var(--popup-width);
   max-width: 100%;
-  min-height: 10rem;
+  background: var(--bg-main);
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   user-select: none;
 }
 
-body {
-  background: var(--bg-main);
-  color: var(--text-main);
-}
+body { color: var(--text-main); }
+
+#App:empty { min-height: var(--popup-startup-height); }
 
 /* Custom scrollbars */
 ::-webkit-scrollbar {
@@ -55,11 +56,26 @@ body {
   background: var(--border-strong);
 }
 
-/* Mobile responsive view for mobile browsers (GeckoView / Android) */
+html:is([data-platform="mobile"], [data-surface="panel"]) {
+  --popup-width: 100%;
+  --location-max-height: 100dvh;
+}
+
+html[data-platform="mobile"] {
+  --popup-startup-height: 13.5rem;
+  --touch-target-size: 44px;
+}
+
 @media (pointer: coarse) {
-  html {
-    width: 100%;
+  :root {
+    --popup-width: 100%;
+    --popup-startup-height: 13.5rem;
+    --location-max-height: 100dvh;
   }
+}
+
+@media (any-pointer: coarse) {
+  :root { --touch-target-size: 44px; }
 }
 
 button,
@@ -103,11 +119,6 @@ textarea {
   gap: 1rem;
 }
 
-
-html[data-surface="panel"] {
-  width: 100%;
-  --location-max-height: 100dvh;
-}
 
 :focus-visible {
   outline: 2px solid var(--accent-ink);

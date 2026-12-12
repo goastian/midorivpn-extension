@@ -162,7 +162,7 @@ export default {
 .picker-search input {
     width: 100%;
     min-width: 0;
-    min-height: 38px;
+    min-height: max(38px, var(--touch-target-size));
     padding: .375rem .625rem;
     color: inherit;
     border: 1px solid var(--border-strong);
@@ -178,7 +178,7 @@ export default {
     gap: .25rem .6rem;
 }
 
-.picker-toolbar button { min-height: 28px; }
+.picker-toolbar button { min-height: max(28px, var(--touch-target-size)); }
 .catalog-status:empty, .picker-content .error:empty { display: none; }
 
 .location-list {
@@ -206,7 +206,7 @@ export default {
     gap: .55rem;
     flex: 1;
     min-width: 0;
-    min-height: 40px;
+    min-height: max(40px, var(--touch-target-size));
     padding: .25rem .5rem;
     border: 0;
     border-radius: .45rem;
@@ -225,8 +225,8 @@ export default {
 .location-choice:focus-visible, .location-favorite:focus-visible { outline-offset: -2px; }
 
 .location-favorite {
-    flex: 0 0 36px;
-    min-height: 36px;
+    flex: 0 0 max(36px, var(--touch-target-size));
+    min-height: max(36px, var(--touch-target-size));
     color: var(--accent-ink);
     border: 0;
     border-radius: .45rem;
@@ -242,11 +242,4 @@ export default {
     .location-choice .country-flag { width: 24px; height: 24px; font-size: .95rem; }
 }
 
-@media (pointer: coarse) {
-    .picker-search input,
-    .picker-toolbar button,
-    .location-choice,
-    .location-favorite { min-height: 44px; }
-    .location-favorite { flex-basis: 44px; }
-}
 </style>

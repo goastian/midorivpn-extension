@@ -1,4 +1,4 @@
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -33,6 +33,42 @@ describe('popup entry views', () => {
 })
 
 describe('popup and panel session updates', () => {
+  it('keeps the startup view until the active site is known and shows the balance while it loads', async () => {
+    const { default: App } = await import('../App.vue')
+    let replyWithTab!: (tabs: unknown[]) => void
+    let replyWithPlan!: (response: unknown) => void
+    vi.stubGlobal('chrome', {
+      runtime: {
+        sendMessage: ({ type }: { type: string }, callback: (response: unknown) => void) => {
+          if (type === 'getProxyPlan') replyWithPlan = callback
+          else callback({ success: true, data: { signedIn: true, status: { enabled: false, phase: 'off' } } })
+        },
+      },
+      tabs: { query: (_query: unknown, callback: typeof replyWithTab) => { replyWithTab = callback } },
+    })
+    const wrapper = mount(App, { attachTo: document.body, global: { plugins: [createPinia()] } })
+    try {
+      expect(wrapper.attributes('aria-busy')).toBe('true')
+      await flushPromises()
+      expect(wrapper.get('.startup').isVisible()).toBe(true)
+      expect(wrapper.get('main').isVisible()).toBe(false)
+
+      replyWithTab([{ id: 42, incognito: false, url: 'https://example.test' }])
+      await wrapper.vm.$nextTick()
+      expect(wrapper.attributes('aria-busy')).toBe('false')
+      expect(wrapper.get('.site-domain').text()).toBe('example.test')
+      expect(wrapper.get('.data-plan .balance-track').isVisible()).toBe(true)
+
+      replyWithPlan({ success: true, data: { plan_slug: 'free', limit_bytes: 2_000, used_bytes: 500 } })
+      await flushPromises()
+      expect(wrapper.get('.data-plan progress').attributes('value')).toBe('500')
+      expect(wrapper.find('.balance-track').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('refreshes the view on session changes without asking for session or catalog on visual state events', async () => {
     const { default: App } = await import('../App.vue')
     let onChanged!: (changes: Record<string, unknown>, area: string) => void

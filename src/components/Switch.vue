@@ -118,7 +118,7 @@ export default {
 }
 
 .btn-control {
-    min-height: 40px;
+    min-height: max(40px, var(--touch-target-size));
     max-width: 100%;
     margin-inline-start: auto;
     padding: .25rem .625rem;
@@ -168,7 +168,4 @@ export default {
     line-height: 1.25;
 }
 
-@media (pointer: coarse) {
-    .btn-control { min-height: 44px; }
-}
 </style>

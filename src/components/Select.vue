@@ -59,13 +59,13 @@
 </template>
 
 <script>
-import { defineAsyncComponent } from 'vue';
+import LocationPicker from './LocationPicker.vue';
 import useVpnStore from '../stores/useVpnStore';
 import { countryFlag, serverDisplay } from '../utils/server-display';
 import { regionName, popupMessages } from '../i18n/popup';
 
 export default {
-    components: { LocationPicker: defineAsyncComponent(() => import('./LocationPicker.vue')) },
+    components: { LocationPicker },
 
     emits: ['picker-change'],
 
@@ -214,7 +214,7 @@ export default {
     display: inline-flex;
     align-items: center;
     gap: .2rem;
-    min-height: 34px;
+    min-height: max(34px, var(--touch-target-size));
     font-size: .84rem;
 }
 
@@ -229,7 +229,4 @@ export default {
 
 .location-warning { margin-top: .4rem; font-size: .8rem; color: #854d0e; }
 
-@media (pointer: coarse) {
-    .picker-heading button { min-height: 44px; }
-}
 </style>

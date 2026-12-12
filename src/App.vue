@@ -1,7 +1,10 @@
 <template>
-    <div class="containerApp" :class="{ 'is-hidden': !visible }" :aria-busy="isLoggedIn === null">
+    <div class="containerApp" :class="{ 'is-hidden': !visible }" :aria-busy="viewLoading">
+        <div v-if="viewLoading" class="startup">
+            <img src="/icons/logo.png" alt="Midori VPN" />
+        </div>
         <Home v-if="isLoggedIn === false" />
-        <Main v-else-if="isLoggedIn" :key="sessionRevision" />
+        <Main v-else-if="isLoggedIn" v-show="mainReady" :key="sessionRevision" @ready="mainReady = true" />
         <Notification
             @close="removeNotification"
         />
@@ -12,7 +15,7 @@
 import useNotificationStore from "./stores/useNotificationStore.js";
 import useVpnStore from './stores/useVpnStore';
 import { sendBackgroundMessage } from './utils/background-message.js';
-import { defineAsyncComponent } from 'vue';
+import Home from './pages/Home.vue';
 import Main from './pages/Main.vue';
 import Notification from './components/Notification.vue';
 import { DOMAIN_POLICY_KEY } from './utils/domain-policy';
@@ -21,7 +24,7 @@ import log from './utils/logger';
 export default {
 
   components: {
-    Home: defineAsyncComponent(() => import('./pages/Home.vue')),
+    Home,
     Main,
     Notification,
   },
@@ -34,11 +37,18 @@ export default {
   data() {
     return {
       isLoggedIn: null,
+      mainReady: false,
       visible: !document.hidden,
       sessionRevision: 0,
       vpn: useVpnStore(),
       notifications: useNotificationStore(),
     }
+  },
+
+  computed: {
+    viewLoading() {
+      return this.isLoggedIn === null || (this.isLoggedIn && !this.mainReady);
+    },
   },
 
   mounted() {
@@ -55,6 +65,7 @@ export default {
         if (session && session.oldValue !== session.newValue) {
           this.sessionRevision += 1;
           this.vpn.clearCatalog();
+          this.mainReady = false;
           this.isLoggedIn = null;
         }
         if (session || changes.access_token_enc || changes.refresh_token_enc || changes.token_expires_at) {
@@ -88,6 +99,7 @@ export default {
         const loadCatalog = signedIn && !this.isLoggedIn;
         this.isLoggedIn = signedIn;
         if (!signedIn) {
+          this.mainReady = false;
           this.vpn.clearCatalog();
           return;
         }
@@ -99,6 +111,7 @@ export default {
         if (this._authRequest !== request) return;
         log.error('app', 'auth check error:', err);
         this.vpn.clearCatalog();
+        this.mainReady = false;
         this.isLoggedIn = false;
       }
     },
@@ -114,6 +127,17 @@ export default {
 <style scoped>
 .containerApp {
   position: relative;
+}
+
+.startup {
+  display: grid;
+  place-items: center;
+  min-height: var(--popup-startup-height);
+}
+
+.startup img {
+  width: min(10rem, 65%);
+  height: auto;
 }
 
 .containerApp.is-hidden :deep(*) {

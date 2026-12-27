@@ -18,5 +18,8 @@ export function optionalPrivacyPermission(feature: PrivacyFeature, firefox: bool
     if (feature === 'webRTC') return 'privacy';
     if (feature === 'cookies') return 'cookies';
     if (feature === 'notifications') return firefox ? 'browserSettings' : 'contentSettings';
+    if (!firefox && ['location', 'timeZone', 'language', 'workers', 'userAgent'].includes(feature)) {
+        return 'scripting';
+    }
     return undefined;
 }

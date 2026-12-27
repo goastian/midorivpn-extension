@@ -1,6 +1,6 @@
 {
   "permissions": ["webRequestAuthProvider", "sidePanel", "declarativeNetRequestWithHostAccess"],
-  "optional_permissions": ["contentSettings"],
+  "optional_permissions": ["contentSettings", "scripting"],
   "side_panel": { "default_path": "panel.html" },
   "background": {
     "service_worker": "background.js",

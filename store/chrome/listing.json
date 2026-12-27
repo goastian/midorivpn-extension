@@ -16,6 +16,12 @@
     "webRequest": "Receives proxy authentication challenges; request content is not inspected or retained.",
     "webNavigation": "Detects only the configured OAuth callback URL to complete PKCE login.",
     "webRequestAuthProvider": "Supplies a short-lived vpn-proxy credential to Chromium proxy challenges.",
+    "sidePanel": "Opens the MidoriVPN controls in Chrome's side panel from the toolbar.",
+    "declarativeNetRequestWithHostAccess": "Applies optional User-Agent and language request-header settings when enabled.",
+    "scripting": "Requested only when the user enables a privacy feature that registers a bundled page script, such as service worker blocking. It is not needed for sign-in or proxy routing.",
+    "cookies": "Requested only when the user enables automatic cookie cleanup.",
+    "privacy": "Requested only when the user enables WebRTC leak protection.",
+    "contentSettings": "Requested only when the user enables website notification blocking.",
     "webRequestBlocking": "Supplies a short-lived vpn-proxy credential to Firefox proxy challenges.",
     "<all_urls>": "The browser proxy must protect user-requested HTTPS destinations across sites. URLs and page content are not logged by the extension."
   },
@@ -33,7 +39,7 @@
   "privacy_policy_url": null,
   "support_url": "https://github.com/goastian/midorivpn-extension/issues",
   "homepage_url": "https://astian.org/",
-  "test_instructions": "Load the package, select Sign in with Astian, complete PKCE with an authorized test account, choose a server advertising a healthy proxy transport, enable the VPN switch, and confirm browser egress changes. Disable the switch and confirm direct egress returns. Reviewer credentials are managed outside the repository.",
+  "test_instructions": "Load the package, sign in with an authorized Astian test account, select a healthy server, enable the VPN, and confirm browser egress changes. Disable it to verify direct egress. To exercise optional scripting, open Settings > Privacy, enable service worker blocking, accept the permission prompt, then reload an HTTPS page that uses a service worker. Disable the setting and reload to verify normal behavior returns. Reviewer credentials are managed outside the repository.",
   "operator_inputs": {
     "publisher_id_environment": "CWS_PUBLISHER_ID",
     "extension_id_environment": "CWS_EXTENSION_ID",

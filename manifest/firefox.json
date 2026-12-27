@@ -23,6 +23,7 @@
     }
   },
   "permissions": [
+    "scripting",
     "webRequestBlocking"
   ],
   "optional_permissions": ["browserSettings"],

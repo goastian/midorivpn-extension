@@ -220,6 +220,10 @@ export function createPrivacyRuntime(dependencies: PrivacyDependencies) {
         const scripts: Script[] = [];
         let language: string | undefined;
         let agent = '';
+        const needsScripts = privacyFeatures.some(feature => settings[feature] &&
+            optionalPrivacyPermission(feature, firefox) === 'scripting');
+        const canScript = firefox || (needsScripts &&
+            await browser.permissions.contains({ permissions: ['scripting'] }).catch(() => false));
 
         function install(feature: PrivacyFeature, file: string, excluded = globalExclusions) {
             scripts.push(contentScript(feature, file, excluded));
@@ -233,12 +237,18 @@ export function createPrivacyRuntime(dependencies: PrivacyDependencies) {
         ] as const;
         for (const [feature, file, profile] of regionalFeatures) {
             if (!settings[feature]) continue;
-            if (profile) install(feature, `${file}-${profile}`, regionalExclusions);
+            if (!canScript) states[feature] = 'permission';
+            else if (profile) install(feature, `${file}-${profile}`, regionalExclusions);
             else states[feature] = connected ? 'unknownRegion' : 'disconnected';
         }
-        if (settings.language) language = region.locale;
-        if (settings.workers) install('workers', 'workers');
-        if (settings.userAgent) {
+        if (settings.language && canScript) language = region.locale;
+        if (settings.workers) {
+            if (canScript) install('workers', 'workers');
+            else states.workers = 'permission';
+        }
+        if (settings.userAgent && !firefox && !canScript) {
+            states.userAgent = 'permission';
+        } else if (settings.userAgent) {
             try {
                 const session = browser.storage.session;
                 const stored = (await session.get(UA_SESSION_KEY))[UA_SESSION_KEY];

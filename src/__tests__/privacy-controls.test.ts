@@ -19,7 +19,7 @@ const mock = vi.hoisted(() => {
                     set: async (records: object) => { Object.assign(storage, records); },
                 },
             },
-            permissions: { contains: async () => false },
+            permissions: { contains: vi.fn(async ({ permissions }: { permissions: string[] }) => permissions.includes('scripting')) },
             scripting: {
                 getRegisteredContentScripts: async () => [...scripts.values()],
                 registerContentScripts: register,
@@ -45,6 +45,20 @@ describe('proxy privacy controls', () => {
         delete mock.storage[PRIVACY_SETTINGS_KEY];
         mock.scripts.clear();
         mock.headers.rules = [];
+        mock.browser.permissions.contains.mockReset();
+    });
+
+    it('waits for optional scripting permission before enabling a page privacy control', async () => {
+        const runtime = createPrivacyRuntime({
+            firefox: false, readRoute: async () => defaultProxyFailoverState(),
+            readBypass: () => [], readExclusions: async () => [],
+            setCookieCleanup: async () => {},
+        });
+        mock.browser.permissions.contains.mockResolvedValueOnce(false);
+        expect((await runtime.synchronize({ feature: 'workers', enabled: true })).states.workers).toBe('permission');
+        expect(mock.scripts.size).toBe(0);
+        expect((await runtime.synchronize()).states.workers).toBe('active');
+        expect(mock.scripts.get('privacy-workers').js).toEqual(['privacy/workers.js']);
     });
 
     it('moves location, time zone and language to the active region, and removes them when disconnected', async () => {

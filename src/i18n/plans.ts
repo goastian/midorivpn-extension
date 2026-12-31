@@ -17,6 +17,11 @@ const messages = {
         unlimited: 'Datos ilimitados', unlimitedUntil: 'Hasta el {date}',
         upgradeDisconnect: 'Al abrir el pago, se desconectará la VPN para que puedas acceder.',
         unavailable: 'No se pudo actualizar el saldo.',
+        rewardTitle: 'Consigue {data} extra para tu VPN',
+        rewardDetails: 'Tras verificar el registro, el bono dura hasta {days} días o hasta el próximo reinicio mensual. Es opcional.',
+        rewardOpen: 'Ver oferta',
+        rewardUnavailable: 'No se pudo abrir la oferta.',
+        rewardOffline: 'Si la página no abre porque agotaste tus datos, puedes desconectar la VPN manualmente.',
     },
     en: {
         choose: 'Choose your plan', free: 'Continue for free', paid: 'See paid plans',
@@ -34,6 +39,11 @@ const messages = {
         unlimited: 'Unlimited data', unlimitedUntil: 'Until {date}',
         upgradeDisconnect: 'The VPN will disconnect when checkout opens so you can access it.',
         unavailable: 'Could not refresh your data balance.',
+        rewardTitle: 'Get {data} extra for your VPN',
+        rewardDetails: 'After registration is verified, the bonus lasts up to {days} days or until your next monthly reset. Participation is optional.',
+        rewardOpen: 'View offer',
+        rewardUnavailable: 'Could not open the offer.',
+        rewardOffline: 'If the page won’t load because you ran out of data, you can disconnect the VPN manually.',
     },
     pt: {
         choose: 'Escolha seu plano', free: 'Continuar grátis', paid: 'Ver planos pagos',
@@ -51,6 +61,11 @@ const messages = {
         unlimited: 'Dados ilimitados', unlimitedUntil: 'Até {date}',
         upgradeDisconnect: 'A VPN será desconectada ao abrir o pagamento para que você possa acessá-lo.',
         unavailable: 'Não foi possível atualizar o saldo de dados.',
+        rewardTitle: 'Ganhe {data} extras para sua VPN',
+        rewardDetails: 'Após verificar o cadastro, o bônus dura até {days} dias ou até a próxima renovação mensal. A participação é opcional.',
+        rewardOpen: 'Ver oferta',
+        rewardUnavailable: 'Não foi possível abrir a oferta.',
+        rewardOffline: 'Se a página não abrir porque seus dados acabaram, você pode desconectar a VPN manualmente.',
     },
 };
 

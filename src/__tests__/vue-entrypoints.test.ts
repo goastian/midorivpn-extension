@@ -10,8 +10,28 @@ vi.mock('../utils/authentification.ts', () => ({
 
 import Home from '../pages/Home.vue'
 import Main from '../pages/Main.vue'
+import PlanBalance from '../components/PlanBalance.vue'
 
 describe('popup entry views', () => {
+  it('shows the optional CPA bonus without changing the free balance', async () => {
+    const plan = {
+      plan_slug: 'free', onboarding_required: false, limit_bytes: 2_000_000_000, used_bytes: 0,
+      reward_offer: { extra_bytes: 1_000_000_000, duration_days: 7 },
+    }
+    const wrapper = mount(PlanBalance, { props: { plan } })
+    try {
+      expect(wrapper.get('.reward-offer').text()).toContain('Get 1 GB extra for your VPN')
+      expect(wrapper.get('progress').attributes('max')).toBe('2000000000')
+      expect(wrapper.emitted('reward')).toBeUndefined()
+      await wrapper.get('.reward-offer button').trigger('click')
+      expect(wrapper.emitted('reward')).toHaveLength(1)
+      await wrapper.setProps({ plan: { ...plan, plan_slug: 'paid' } })
+      expect(wrapper.find('.reward-offer').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('renders the anonymous sign-in surface', () => {
     const wrapper = shallowMount(Home, {
       global: { provide: { app_name: 'MidoriVPN' } },

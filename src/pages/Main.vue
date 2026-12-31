@@ -27,6 +27,7 @@
                 :error="planError"
                 @upgrade="openCheckout"
                 @checkout="openCheckout(true)"
+                @reward="openReward"
             />
 
             <SiteRules v-if="site" :site="site" />
@@ -155,6 +156,18 @@ export default {
                 await sendBackgroundMessage({ type: 'openProxyCheckout', disconnectForCheckout: this.dataExhausted, directCheckout });
             } catch {
                 this.planError = planMessages.checkoutUnavailable;
+            } finally {
+                this.planAction = false;
+            }
+        },
+
+        async openReward() {
+            this.planAction = true;
+            this.planError = '';
+            try {
+                await sendBackgroundMessage({ type: 'openProxyRewardOffer' });
+            } catch {
+                this.planError = planMessages.rewardUnavailable;
             } finally {
                 this.planAction = false;
             }

@@ -31,13 +31,19 @@
             <p v-else-if="deadline">{{ deadline }}</p>
             <button class="checkout-link" type="button" :disabled="busy" @click="$emit('checkout')">{{ t.goToCheckout }}</button>
         </div>
+        <div v-if="offer && !loading && !error" class="reward-offer">
+            <strong>{{ t.rewardTitle.replace('{data}', formatData(offer.extra_bytes)) }}</strong>
+            <p>{{ t.rewardDetails.replace('{days}', offer.duration_days) }}</p>
+            <p v-if="exhausted && enabled">{{ t.rewardOffline }}</p>
+            <button type="button" :disabled="busy" @click="$emit('reward')">{{ t.rewardOpen }}</button>
+        </div>
     </section>
 </template>
 
 <script>
 import { popupLocale } from '../i18n/popup';
 import { formatPlanData, formatPlanSpeed, planMessages } from '../i18n/plans';
-import { hasProxyUsage } from '../utils/proxy-plan';
+import { availableProxyReward, hasProxyUsage } from '../utils/proxy-plan';
 
 export default {
     props: {
@@ -50,11 +56,14 @@ export default {
         rate: { type: Number, default: null },
         error: { type: String, default: '' },
     },
-    emits: ['upgrade', 'checkout'],
+    emits: ['upgrade', 'checkout', 'reward'],
     data() {
         return { t: planMessages, formatData: formatPlanData };
     },
     computed: {
+        offer() {
+            return availableProxyReward(this.plan);
+        },
         hasUsage() {
             return hasProxyUsage(this.plan);
         },
@@ -100,6 +109,7 @@ export default {
     line-height: 1.3;
 }
 .balance-row, .balance-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .125rem .5rem; }
+.reward-offer { display: grid; justify-items: start; gap: .25rem; border-top: 1px solid currentColor; padding-top: .375rem; }
 strong { flex: 1 1 5rem; min-width: 0; font-size: .8125rem; overflow-wrap: anywhere; }
 .plan-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; }
 .plan-metrics dt { font-size: .6875rem; overflow-wrap: anywhere; }

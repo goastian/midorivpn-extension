@@ -13,6 +13,12 @@ export interface ProxyPlan {
     onboarding_required: boolean;
     resets_at?: string;
     unlimited_until?: string;
+    reward_offer?: { extra_bytes: number; duration_days: number };
+}
+
+export async function startProxyRewardOffer() {
+    const offer = await api.post<{ url: string }>(`${PLAN_PATH}/reward-offer`);
+    return offer?.url;
 }
 
 async function requestPlan(chooseFree: boolean): Promise<ProxyPlan | null> {

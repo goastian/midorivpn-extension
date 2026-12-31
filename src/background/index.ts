@@ -22,9 +22,9 @@ import {
 import { exchangeCode } from '../lib/oauth';
 import serverManager from '../service/servers';
 import user from '../service/user';
-import { loadProxyPlan } from '../service/proxy-plan';
+import { loadProxyPlan, startProxyRewardOffer } from '../service/proxy-plan';
 import { popupLocale } from '../i18n/popup';
-import { proxyPlansURL } from '../utils/proxy-plan';
+import { proxyPlansURL, proxyRewardOfferURL } from '../utils/proxy-plan';
 import { REDIRECT_URI } from '../utils/authentification';
 import { allowedEdgeProbeURL } from '../utils/edge-probe';
 import log from '../utils/logger';
@@ -436,6 +436,10 @@ const handlers: Record<string, (message: BackgroundMessage, sender: MessageSende
   loadUser: async () => user.loadUser(),
   getProxyPlan: () => loadProxyPlan(),
   chooseFreeProxyPlan: () => loadProxyPlan(true),
+  openProxyRewardOffer: async () => {
+    const url = proxyRewardOfferURL(await startProxyRewardOffer());
+    await browser.tabs.create({ url });
+  },
   openProxyCheckout: async ({ disconnectForCheckout, directCheckout }) => {
     if (disconnectForCheckout === true && (await readProxyFailoverState()).enabled) await proxyFailover.disconnect();
     await browser.tabs.create({ url: proxyPlansURL(popupLocale, directCheckout === true) });

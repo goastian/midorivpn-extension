@@ -1,5 +1,21 @@
 import type { ProxyPlan } from '../service/proxy-plan';
 
+export function proxyRewardOfferURL(value?: string): string {
+    const url = new URL(value ?? '');
+    const allowed = ['astian.org', 'ads.astian.org', 'vpn.astian.org', 'accounts.astian.org'];
+    if (url.protocol !== 'https:' || !allowed.includes(url.host) || url.username || url.password || url.hash) {
+        throw new Error('Invalid reward destination');
+    }
+    return url.href;
+}
+
+export function availableProxyReward(plan?: ProxyPlan | null): ProxyPlan['reward_offer'] {
+    const offer = plan?.reward_offer;
+    if (plan?.plan_slug === 'free' && !plan.onboarding_required && offer && offer.extra_bytes > 0 &&
+        Number.isSafeInteger(offer.extra_bytes) && Number.isInteger(offer.duration_days) &&
+        offer.duration_days >= 1 && offer.duration_days <= 30) return offer;
+}
+
 export function proxyPlansURL(locale: string, directCheckout: boolean): string {
     if (directCheckout) {
         const url = new URL('https://payments.astian.org/checkout');

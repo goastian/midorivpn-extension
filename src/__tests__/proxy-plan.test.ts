@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { loadProxyPlan } from '../service/proxy-plan';
-import { proxyPlansURL, proxyTrafficRate, proxyTrafficSample } from '../utils/proxy-plan';
+import { loadProxyPlan, startProxyRewardOffer } from '../service/proxy-plan';
+import { availableProxyReward, proxyPlansURL, proxyRewardOfferURL, proxyTrafficRate, proxyTrafficSample } from '../utils/proxy-plan';
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), loadUser: vi.fn() }));
 vi.mock('../lib/api', () => ({
@@ -47,5 +47,23 @@ describe('proxy plan status', () => {
         expect(proxyPlansURL('en', false)).toBe('https://vpn.astian.org/plans?lang=en');
         expect(proxyPlansURL('pt', false)).toBe('https://vpn.astian.org/plans?lang=en');
         expect(proxyPlansURL('es', true)).toBe('https://payments.astian.org/checkout?product=2&locale=es');
+    });
+
+    it('only offers a valid optional bonus on the chosen free plan', () => {
+        const reward_offer = { extra_bytes: 1_000_000_000, duration_days: 7 };
+        const plan = { plan_slug: 'free', onboarding_required: false, reward_offer };
+        expect(availableProxyReward(plan)).toEqual(reward_offer);
+        expect(availableProxyReward({ ...plan, onboarding_required: true })).toBeUndefined();
+        expect(availableProxyReward({ ...plan, plan_slug: 'paid' })).toBeUndefined();
+        expect(availableProxyReward({ ...plan, reward_offer: { ...reward_offer, extra_bytes: -1 } })).toBeUndefined();
+    });
+
+    it('starts the offer via VPN Core and accepts only the expected HTTPS origins', async () => {
+        const url = 'https://ads.astian.org/offer?vpn_offer_ref=opaque';
+        mocks.post.mockResolvedValue({ url });
+        expect(proxyRewardOfferURL(await startProxyRewardOffer())).toBe(url);
+        expect(mocks.post).toHaveBeenCalledWith('/api/v1/control/proxy-plan/reward-offer');
+        expect(() => proxyRewardOfferURL('https://ads.astian.org.example.com/offer')).toThrow();
+        expect(() => proxyRewardOfferURL('http://ads.astian.org/offer')).toThrow();
     });
 });
